@@ -291,29 +291,98 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.joystick_l_analog_1(joystick_analog_1)
 );
 
+wire m256 = status[10];
+
 ///////////////////////   CLOCKS   ///////////////////////////////
 
 wire clk_sys;
-wire clk_vdp;
-wire clk_vid;
+
+wire [63:0] reconfig_to_pll;
+wire [63:0] reconfig_from_pll;
+wire        cfg_waitrequest;
+reg         cfg_write;
+reg   [5:0] cfg_address;
+reg  [31:0] cfg_data;
+
 pll pll
 (
 	.refclk(CLK_50M),
 	.rst(0),
-	.outclk_0(clk_sys), // 32
-	.outclk_1(clk_vdp), // 10.6
-	.outclk_2(clk_vid)  // 42.6
+	.outclk_0(clk_sys), // 21.375 / 21.47727
+	.reconfig_to_pll(reconfig_to_pll),
+	.reconfig_from_pll(reconfig_from_pll)
 );
+
+pll_cfg pll_cfg
+(
+	.mgmt_clk(CLK_50M),
+	.mgmt_reset(0),
+	.mgmt_waitrequest(cfg_waitrequest),
+	.mgmt_read(0),
+	.mgmt_readdata(),
+	.mgmt_write(cfg_write),
+	.mgmt_address(cfg_address),
+	.mgmt_writedata(cfg_data),
+	.reconfig_to_pll(reconfig_to_pll),
+	.reconfig_from_pll(reconfig_from_pll)
+);
+
+always @(posedge CLK_50M) begin
+	reg m256_l = 0, m256_ll = 0;
+	reg [2:0] state = 0;
+
+	m256_l  <= m256;
+	m256_ll <= m256_l;
+
+	cfg_write <= 0;
+	if(m256_ll != m256_l) state <= 1;
+
+	if(!cfg_waitrequest) begin
+		if(state) state<=state+1'd1;
+		case(state)
+			1: begin
+					cfg_address <= 0;
+					cfg_data <= 0;
+					cfg_write <= 1;
+				end
+			3: begin
+					cfg_address <= 7;
+					cfg_data <= m256_ll ? 693047090 : 526133494;
+					cfg_write <= 1;
+				end
+			5: begin
+					cfg_address <= 2;
+					cfg_data <= 0;
+					cfg_write <= 1;
+				end
+		endcase
+	end
+end
 
 reg old_mode;
 always @(posedge clk_sys) old_mode <= status[10];
 
 wire reset = RESET | status[0] | buttons[1] | (old_mode^status[10]);
 
-reg [2:0] clk_div;
-wire clk_cpu = clk_div[2]; // 4M
-wire clk_fdc = clk_div == 3'b111;
-always @(posedge clk_sys) clk_div <= clk_div + 3'd1;
+localparam MCLK_TC01 = 21375000; // TC01 schematics says 10.6875MHz for VDP
+localparam MCLK_256  = 21477270;
+wire [31:0] MCLK = m256 ? MCLK_256 : MCLK_TC01;
+wire [31:0] out_clk = 4000000;
+
+reg clk_en_4m;
+always @(posedge clk_sys) begin
+	reg [31:0] cnt;
+
+	clk_en_4m <= 0;
+	cnt = cnt + out_clk;
+	if(cnt >= MCLK) begin
+		cnt = cnt - MCLK;
+		clk_en_4m <= 1;
+	end
+end
+
+reg clk_en_10_68m;
+always @(posedge clk_sys) clk_en_10_68m <= ~clk_en_10_68m;
 
 
 //////////////////////////////////////////////////////////////////
@@ -340,10 +409,9 @@ assign AUDIO_R = { sound, 5'd0 };
 tatung tatung
 (
 	.clk_sys(clk_sys),
-	.clk_vdp(clk_vdp),
-	.clk_cpu(clk_cpu),
-	.clk_fdc(clk_fdc),
-	.clk_vdp9938(clk_vdp9938),
+	.clk_en_10_68m(clk_en_10_68m),
+	.clk_en_4m(clk_en_4m),
+
 	.reset(reset),
 
 	.vga_red(vga_red),
@@ -384,7 +452,7 @@ tatung tatung
 	.diagnostic(status[6]),
 	.border(status[7]),
 	.analog(status[2]),
-	.m256(status[10]),
+	.m256(m256),
 	.scandoubler(scandoubler)
 );
 
@@ -392,21 +460,19 @@ wire [7:0] vga_red, vga_green, vga_blue;
 wire vga_hsync, vga_vsync;
 wire vga_hblank, vga_vblank;
 
-assign CLK_VIDEO = clk_vid;
-wire ce_pix = pxcnt[2];
-reg [2:0] pxcnt;
-reg clk_vdp9938;
+assign CLK_VIDEO = clk_sys;
+wire ce_pix = pxcnt[1];
+reg [1:0] pxcnt;
 
-always @(posedge clk_vid) begin
-	clk_vdp9938 <= ~clk_vdp9938;
-	pxcnt <= pxcnt + 3'd1;
+always @(posedge CLK_VIDEO) begin
+	pxcnt <= pxcnt + 1'd1;
 end
 
 video_mixer #(.GAMMA(1), .LINE_LENGTH(256)) video_mixer
 (
    .*,
 
-   .CLK_VIDEO(clk_vid),
+   .CLK_VIDEO(clk_sys),
    .ce_pix(ce_pix),
 
    .hq2x(scale==1),
