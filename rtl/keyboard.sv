@@ -60,7 +60,8 @@ module keyboard
 
 	output reg [11:1] Fn = 0,
 	output reg  [2:0] modif,
-   output reg press_btn = 0
+   output reg press_btn = 0,
+	output            alpha_key		// Alpha Lock key held (256 system status bit 0)
 );
 
 reg  [7:0] keys[7:0];
@@ -79,6 +80,8 @@ always @* begin
 end
 
 reg  input_strobe = 0;
+
+assign alpha_key = ~keys[0][4];
 
 always @(posedge clk_sys) begin
 	reg old_reset;

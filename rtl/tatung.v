@@ -1,4 +1,20 @@
 
+// Tatung Einstein TC-01 and Einstein 256.
+//
+// One clock: clk_sys (21.375 MHz TC-01, 21.47727 MHz 256), every part runs on
+// it with clock enables (paulb-nl, issue #8). Nothing in here is clocked by a
+// decoded or divided signal, and nothing has an asynchronous input driven by
+// logic: the I/O decode is combinational from the CPU's registers and only
+// ever sampled on clk_sys.
+//
+// I/O map (MAME tatung/einstein.cpp; schematic I026 / I027):
+//   00-01 PSG + FDC reset        02/03 PSG      08-0B VDP
+//   10-11 8251 (not fitted)      18-1B FDC      20 KB int mask / status
+//   21 ADC int mask   22 Alpha lock toggle      23 drive select
+//   24 ROM toggle     25 fire int mask          26 256 system status
+//   28-2B CTC         30-33 PIO (not fitted)    38 ADC
+//   80 (256) VDP int mask, bit 1 printer strobe
+
 module tatung(
   input clk_sys, // 21.375 / 21.47727
   input clk_en_10_68m,
@@ -8,10 +24,11 @@ module tatung(
   output [7:0] vga_red,
   output [7:0] vga_green,
   output [7:0] vga_blue,
-  output vga_hsync,
-  output vga_vsync,
+  output vga_hsync,       // positive
+  output vga_vsync,       // positive
   output vga_hblank,
   output vga_vblank,
+  output ce_pix,          // one pulse per pixel the active VDP sends
 
   output [9:0] sound,
 
@@ -21,31 +38,43 @@ module tatung(
   input kb_ctrl,
   input kb_graph,
   input kb_down,
+  input kb_alpha,         // Alpha Lock key held
 
-  input [1:0] img_mounted,
-  input [1:0] img_readonly,
-  input [31:0] img_size,
+  // floppies: [0] drive 0, [1] drive 1
+  input  [1:0] img_mounted,
+  input        img_readonly,
+  input [63:0] img_size,
+  output [31:0] sd_lba0,
+  output [31:0] sd_lba1,
+  output  [1:0] sd_rd,
+  output  [1:0] sd_wr,
+  input   [1:0] sd_ack,
+  input   [8:0] sd_buff_addr,
+  input   [7:0] sd_dout,
+  output  [7:0] sd_din0,
+  output  [7:0] sd_din1,
+  input         sd_dout_strobe,
+  output        fdc_busy,
 
-  output [31:0] sd_lba,
-  output [1:0] sd_rd,
-  output [1:0] sd_wr,
-  input sd_ack,
-  input [8:0] sd_buff_addr,
-  input [7:0] sd_dout,
-  output [7:0] sd_din,
-  input sd_dout_strobe,
+  // OSD Load ROM: the MOS of the model being written (m256 = 0 TC-01, 1 256)
+  input        rom_wr,
+  input [13:0] rom_waddr,
+  input  [7:0] rom_wdata,
+  input        rom_8k,      // the loaded MOS is 8 KB: mirror it at 2000h
 
-  input [15:0] joystick_0,
-  input [15:0] joystick_1,
+  input [31:0] joystick_0,
+  input [31:0] joystick_1,
   input [15:0] joystick_analog_0,
   input [15:0] joystick_analog_1,
 
   input diagnostic,
-  input border,
+  input border,           // TC-01: VDP border (taken at the end of a frame)
+  input pal,              // TC-01: 1 = 50 Hz (taken at the end of a frame);
+                          // 256: DIP 1, 625 lines (read by the MOS at boot)
+  input [1:0] language,   // 256: DIP 3-4, 0 English, 1 ASCII, 2 German, 3 Spanish
   input analog,
   input m256,
-  input scandoubler
-
+  output alpha_led        // Alpha Lock LED (port 22h toggles it)
 );
 
 wire [15:0] cpu_addr;
@@ -60,10 +89,9 @@ wire io_en = ~iorq_n & m1_n;
 wire rom_en = ~io_en && cpu_addr < 16'h8000 && ~I025a && ~rd_n;
 wire ram_en = ~io_en;
 
-// DISP for the 256
-// TODO: move to OSD
-// English 00 _ printer parallel 0 _ 525 lines 60Hz 0
-reg [3:0] DIPS = 4'b00_0_0;
+// 256 DIP switches (MAME einst256 "DIPS"): S1 line standard (1 = 625 lines
+// 50 Hz), S2 printer (0 = parallel), S3-4 language.
+wire [3:0] DIPS = { language, 1'b0, pal };
 
 // CPU data bus
 
@@ -74,7 +102,7 @@ wire [7:0] cpu_din =
   ~KB_MSK_n & ~rd_n ? { kb_shift, kb_ctrl, kb_graph, 3'b100, ~joystick_1[4], ~joystick_0[4] } : // todo: add I036 (printer/fire)
   ~FDC_n & ~rd_n ? fdc_dout :
   ~ADC_n & ~rd_n ? adc_dout :
-  ~MB_n & ~rd_n & m256 ? { 2'b01, DIPS, ~I025a, I025b } : // system status
+  ~MB_n & ~rd_n & m256 ? { 2'b01, DIPS, ~I025a, kb_alpha } : // system status
   ctc_doe ? ctc_dout :
   rom_a ? rom_a_dout :
   rom_b ? rom_b_dout :
@@ -102,11 +130,12 @@ always @(posedge clk_sys) begin
     int_n <= 1'b0;
 end
 
-T7475 T7475(
-  .d({ m256 ? vdp_int_n : 1'b1, adc_int_n, fire_int_n, kb_int_n }),
-  .en(I054c),
-  .q(T75q)
-);
+// I057 (74LS75): transparent while I054c is high, holds during the interrupt
+// acknowledge. A register that follows d while en is high: the same thing one
+// clk_sys later, without a latch.
+reg [3:0] T75q_r = 4'hf;
+always @(posedge clk_sys) if (I054c) T75q_r <= { m256 ? vdp_int_n : 1'b1, adc_int_n, fire_int_n, kb_int_n };
+assign T75q = T75q_r;
 
 // priority encoder
 T74148 T74148(
@@ -172,7 +201,11 @@ always @(posedge clk_sys) begin
   end
 end
 
-// vdp interrupt for 256
+// vdp interrupt for 256: mask at port 80h bit 0 (MAME evdpint_msk_w; the 256
+// MOS writes 00h/02h there, and its IM2 table has the VDP handler at vector
+// 0Eh). Port 80h is outside I026's decode (A7 = 1): decoded on its own.
+
+wire EVDP_n = ~(io_en & cpu_addr[7:0] == 8'h80);
 
 reg vdp_int_n = 1;
 reg vdp_int_mask = 1;
@@ -182,7 +215,7 @@ always @(posedge clk_sys) begin
     vdp_int_mask <= 1'b1;
     vdp_int_n <= 1'b1;
   end
-  else if (~wr_n & ~JR_n) begin
+  else if (~wr_n & ~EVDP_n & m256) begin
     vdp_int_mask <= cpu_dout[0];
   end
 end
@@ -242,23 +275,30 @@ x74138 I027(
   .Y({ JR_n, MB_n, FIREINT_MSK_n, ROM_n, DRSEL_n, APH, ADC_MSK_n, KB_MSK_n })
 );
 
-// ROM status toggler
+// ROM status toggler (I025a): every access to port 24h, read or write,
+// toggles the ROM in and out (MAME rom_r / rom_w). On the board ROM_n clocks a
+// flip-flop; here the end of the access is found on clk_sys.
+//
+// Alpha Lock (I025b): every access to port 22h toggles the Alpha Lock LED
+// (MAME alpha_lock_r / alpha_lock_w; on at reset). Before, I025b toggled on
+// port 24h with the ROM and was read back as system status bit 0, which is
+// the Alpha Lock key (kb_alpha).
 
-reg I025a;
-always @(posedge ROM_n, posedge reset)
-  if (reset)
+reg I025a, I025b;
+reg old_rom_n, old_aph;
+always @(posedge clk_sys) begin
+  old_rom_n <= ROM_n;
+  old_aph <= APH;
+  if (reset) begin
     I025a <= 1'b0;
-  else
-    I025a <= ~I025a;
-
-// ALPHA
-
-reg I025b;
-always @(posedge ROM_n, posedge reset)
-  if (reset)
-    I025b <= 1'b0;
-  else
-    I025b <= ~I025b;
+    I025b <= 1'b1;
+  end
+  else begin
+    if (~old_rom_n & ROM_n) I025a <= ~I025a;
+    if (~old_aph & APH) I025b <= ~I025b;
+  end
+end
+assign alpha_led = I025b;
 
 // Memories
 
@@ -269,25 +309,37 @@ wire [7:0] rom_b_dout;
 wire rom_a = rom_en && ~I025a && ~cpu_addr[14];
 wire rom_b = rom_en && ~I025a && cpu_addr[14] && diagnostic;
 
+// An 8 KB MOS (MOS 1.2 / 1.21, i023 a 2764) shows at 0000h and 2000h.
+wire [13:0] rom_addr = { cpu_addr[13] & ~rom_8k, cpu_addr[12:0] };
+
 rom #(.ROMFILE("roms/rom.mem"), .SIZE(16383)) I023(
   .clk(clk_sys),
   .cs(~rom_a),
-  .addr(cpu_addr[13:0]),
-  .q(rom01)
+  .addr(rom_addr),
+  .q(rom01),
+  .wr(rom_wr & ~m256),
+  .waddr(rom_waddr),
+  .wdata(rom_wdata)
 );
 
 rom #(.ROMFILE("roms/rom2.mem"), .SIZE(16383)) I008(
   .clk(clk_sys),
   .cs(~rom_a),
-  .addr(cpu_addr[13:0]),
-  .q(rom256)
+  .addr(rom_addr),
+  .q(rom256),
+  .wr(rom_wr & m256),
+  .waddr(rom_waddr),
+  .wdata(rom_wdata)
 );
 
 rom #(.ROMFILE("roms/diagnostic.mem"), .SIZE(1625)) I024(
   .clk(clk_sys),
   .cs(~rom_b),
   .addr(cpu_addr[13:0]),
-  .q(rom_b_dout)
+  .q(rom_b_dout),
+  .wr(1'b0),
+  .waddr(14'd0),
+  .wdata(8'd0)
 );
 
 wire [7:0] ram_dout;
@@ -313,7 +365,6 @@ wire [16:0] vram_addr = m256 ? v9938_vram_addr : { 3'd0, vdp18_vram_addr[13:0] }
 wire [7:0] vram_din = m256 ? v9938_vram_din : vdp18_vram_din;
 wire [7:0] vram_dout;
 wire vram_we = m256 ? v9938_vram_we_n : ~vdp18_vram_we;
-wire vram_ce_n = m256 ? v9938_vram_oe_n : 1'b0;
 
 wire [7:0] vdp18_vga_red;
 wire [7:0] vdp18_vga_green;
@@ -330,21 +381,29 @@ wire vdp18_vga_vsync;
 wire vdp18_vga_hblank;
 wire vdp18_vga_vblank;
 wire v9938_int_n;
-wire v9938_vdlclk;
+wire v9938_dhclk;
 
-assign vga_red = m256 ? { v9938_vga_red, 2'd0 } : vdp18_vga_red;
-assign vga_green = m256 ? { v9938_vga_green, 2'd0 } : vdp18_vga_green;
-assign vga_blue = m256 ? { v9938_vga_blue, 2'd0 } : vdp18_vga_blue;
-assign vga_hsync = m256 ? v9938_vga_hsync : vdp18_vga_hsync;
-assign vga_vsync = m256 ? v9938_vga_vsync : vdp18_vga_vsync;
+// Sync to the mixer as positive pulses (both VDPs send active-low sync).
+assign vga_red = m256 ? { v9938_vga_red, v9938_vga_red[5:4] } : vdp18_vga_red;
+assign vga_green = m256 ? { v9938_vga_green, v9938_vga_green[5:4] } : vdp18_vga_green;
+assign vga_blue = m256 ? { v9938_vga_blue, v9938_vga_blue[5:4] } : vdp18_vga_blue;
+assign vga_hsync = m256 ? ~v9938_vga_hsync : ~vdp18_vga_hsync;
+assign vga_vsync = m256 ? ~v9938_vga_vsync : ~vdp18_vga_vsync;
 assign vga_hblank = m256 ? v9938_vga_hblank : vdp18_vga_hblank;
 assign vga_vblank = m256 ? v9938_vga_vblank : vdp18_vga_vblank;
 
+// Pixel enables: TMS9129 5.34 MHz (clk_sys / 4: every vdp18 pixel lasts four
+// clk_sys, so any fixed phase takes each one once); V9938 its own dot enable,
+// 10.74 MHz (512 dots per line in every mode, 256-dot modes doubled).
+reg [1:0] pxcnt;
+always @(posedge clk_sys) pxcnt <= pxcnt + 1'd1;
+assign ce_pix = m256 ? v9938_dhclk : (pxcnt == 2'd3);
+
 // 16k only for TC01, 128k for TSC256
-ram #(.ADDRWIDTH(17), .DATAWIDTH(16)) vram(
+ram #(.ADDRWIDTH(17), .DATAWIDTH(8)) vram(
   .clk(clk_sys),
   .addr(vram_addr),
-  .din({ vram_din, vram_din }),
+  .din(vram_din),
   .q(vram_dout),
   .wr_n(vram_we),
   .ce_n(1'b0)
@@ -355,10 +414,23 @@ wire [7:0] v9938_dout;
 wire [7:0] vdp_dout = m256 ? v9938_dout : vdp18_dout;
 
 
-// VDP #1 (TC01)
+// VDP #1 (TC01): TMS9129, the 50 Hz part (MAME). Video standard and border
+// change only at the end of a frame (vsync end, when the line counter has just
+// gone back to the first line), so a frame never mixes two settings.
+
+reg vdp18_pal = 1'b1, vdp18_border = 1'b0;
+reg old_vdp18_vs;
+always @(posedge clk_sys) begin
+  old_vdp18_vs <= vdp18_vga_vsync;
+  if (reset | (~old_vdp18_vs & vdp18_vga_vsync)) begin
+    vdp18_pal <= pal;
+    vdp18_border <= border;
+  end
+end
 
 vdp18_core vdp18(
   .clk_i(clk_sys),
+  .pal_i(vdp18_pal),
   .clk_en_10m7_i(clk_en_10_68m),
   .reset_n_i(~reset),
 
@@ -368,13 +440,14 @@ vdp18_core vdp18(
   .int_n_o(),
   .cd_i(cpu_dout),
   .cd_o(vdp18_dout),
+  .cpu_busy_o(),
 
   .vram_we_o(vdp18_vram_we),
   .vram_a_o(vdp18_vram_addr),
   .vram_d_o(vdp18_vram_din),
   .vram_d_i(vram_dout),
 
-  .border_i(border),
+  .border_i(vdp18_border),
   .col_o(),
   .rgb_r_o(vdp18_vga_red),
   .rgb_g_o(vdp18_vga_green),
@@ -389,7 +462,6 @@ vdp18_core vdp18(
 
 // VDP #2 (256)
 
-wire pdlclk;
 reg v9938_req;
 reg old_vdp_n;
 wire v9938_ack;
@@ -407,6 +479,10 @@ always @(posedge clk_sys) begin
   end
 end
 
+// 15 kHz output only (DISPRESO = 0): the MiSTer scandoubler makes 31 kHz.
+// The VDP's own VGA mode drove the same blanking outputs a line apart and was
+// doubled a second time by the mixer. NTSC_PAL_TYPE = 1: R#9 bit 1 picks 50
+// or 60 Hz, as on the real chip (the MOS sets it from DIP 1).
 VDP vdp9938(
   .CLK21M(clk_sys),
   .RESET(reset),
@@ -417,17 +493,17 @@ VDP vdp9938(
   .DBI(v9938_dout),
   .DBO(cpu_dout),
   .INT_N(v9938_int_n),
-  
+
   .PRAMOE_N(v9938_vram_oe_n),
   .PRAMWE_N(v9938_vram_we_n),
   .PRAMADR(v9938_vram_addr),
   .PRAMDBI(~v9938_vram_oe_n ? vram_dout : 8'd0),
   .PRAMDBO(v9938_vram_din),
-  
-  .VDPSPEEDMODE(0),
-  .RATIOMODE(),
-  .CENTERYJK_R25_N(),
-  
+
+  .VDPSPEEDMODE(1'b0),
+  .RATIOMODE(3'b000),
+  .CENTERYJK_R25_N(1'b0),
+
   .PVIDEOR(v9938_vga_red),
   .PVIDEOG(v9938_vga_green),
   .PVIDEOB(v9938_vga_blue),
@@ -437,20 +513,24 @@ VDP vdp9938(
   .PVIDEOHB(v9938_vga_hblank),
   .PVIDEOVB(v9938_vga_vblank),
   .PVIDEOCS_N(),
-  .PVIDEODHCLK(),
-  .PVIDEODLCLK(v9938_vdlclk),
-  
-  .DISPRESO(scandoubler),
-  .NTSC_PAL_TYPE(),
-  .FORCED_V_MODE(),
-  .LEGACY_VGA(1)
+  .PVIDEODHCLK(v9938_dhclk),
+  .PVIDEODLCLK(),
+
+  .DISPRESO(1'b0),
+  .NTSC_PAL_TYPE(1'b1),
+  .FORCED_V_MODE(1'b0),
+  .LEGACY_VGA(1'b1)
 );
 
 // AUDIO
 
 wire [7:0] I030_dout;
 
-wire soft_reset = ~(~(PSG_n|cpu_addr[1]) | reset);
+// Ports 00h/01h (any access) reset the PSG and the FDC (MAME reset_r /
+// reset_w). Registered: the PSG takes it on asynchronous reset inputs, where
+// a glitch of the combinational decode used to reset it at random.
+reg soft_reset = 1'b0;
+always @(posedge clk_sys) soft_reset <= ~((~PSG_n & ~cpu_addr[1]) | reset);
 
 jt49_bus I030(
   .rst_n(soft_reset),
@@ -516,48 +596,36 @@ z80ctc ctc(
 );
 
 
-// FDC - disk controller
+// FDC - disk controller, two drives
 
-reg [3:0] I043_q; // drive-select
-reg floppy_side;
 wire [7:0] fdc_dout;
 
-always @(posedge clk_sys)
-  if (~DRSEL_n && ~wr_n) { floppy_side, I043_q } <= ~cpu_dout[4:0];
-
-reg fdd_ready = 0;
-always @(posedge clk_sys)
-  if (img_mounted) fdd_ready <= 1'b1;
-
-wd1793 #(.RWMODE(1), .EDSK(1)) fdc(
-  .clk_sys(clk_sys),
+einstein_fdc fdc(
+  .clk(clk_sys),
   .ce(clk_en_4m),
   .reset(~soft_reset),
   .io_en(~FDC_n),
+  .drsel_wr(~DRSEL_n & ~wr_n),
   .rd(~rd_n),
   .wr(~wr_n),
   .addr(cpu_addr[1:0]),
   .din(cpu_dout),
   .dout(fdc_dout),
-  .drq(),
-  .intrq(),
-  .busy(),
-  .wp(img_readonly),
-  .size_code(3'b100),
-  .layout(0),
-  .side(~floppy_side),
-  .ready(fdd_ready | diagnostic),
+  .force_ready(diagnostic),
   .img_mounted(img_mounted),
+  .img_readonly(img_readonly),
   .img_size(img_size),
-  .prepare(),
-  .sd_lba(sd_lba),
+  .sd_lba0(sd_lba0),
+  .sd_lba1(sd_lba1),
   .sd_rd(sd_rd),
   .sd_wr(sd_wr),
   .sd_ack(sd_ack),
   .sd_buff_addr(sd_buff_addr),
   .sd_buff_dout(sd_dout),
-  .sd_buff_din(sd_din),
-  .sd_buff_wr(sd_dout_strobe)
+  .sd_buff_din0(sd_din0),
+  .sd_buff_din1(sd_din1),
+  .sd_buff_wr(sd_dout_strobe),
+  .busy(fdc_busy)
 );
 
 

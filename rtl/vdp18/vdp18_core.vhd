@@ -77,12 +77,12 @@ use work.vdp18_pack.all;
 entity vdp18_core is
 
   generic (
-    is_pal_g      : integer := 0;
     compat_rgb_g  : integer := 0
   );
   port (
     -- Global Interface -------------------------------------------------------
     clk_i         : in  std_logic;
+    pal_i         : in  std_logic;   -- 1 = PAL (TMS9929A), 0 = NTSC (TMS9928A)
     clk_en_10m7_i : in  std_logic;
     reset_n_i     : in  std_logic;
     -- CPU Interface ----------------------------------------------------------
@@ -92,6 +92,7 @@ entity vdp18_core is
     int_n_o       : out std_logic;
     cd_i          : in  std_logic_vector(0 to  7);
     cd_o          : out std_logic_vector(0 to  7);
+    cpu_busy_o    : out std_logic;   -- the last CPU VRAM access is still pending
     -- VRAM Interface ---------------------------------------------------------
     vram_we_o     : out std_logic;
     vram_a_o      : out std_logic_vector(0 to 13);
@@ -108,7 +109,9 @@ entity vdp18_core is
     blank_n_o     : out std_logic;
     hblank_o      : out std_logic;
     vblank_o      : out std_logic;
-    comp_sync_n_o : out std_logic
+    comp_sync_n_o : out std_logic;
+    hcount_o      : out std_logic_vector(8 downto 0);
+    vcount_o      : out std_logic_vector(8 downto 0)
   );
 
 end vdp18_core;
@@ -145,6 +148,8 @@ architecture struct of vdp18_core is
   signal stop_sprite_s    : boolean;
   signal vert_active_s,
          hor_active_s     : boolean;
+  signal vert_window_s,
+         hor_window_s     : boolean;
 
   signal rd_s,
          wr_s             : boolean;
@@ -172,12 +177,18 @@ architecture struct of vdp18_core is
   signal spr_coll_s       : boolean;
 
   signal irq_s            : boolean;
+  signal cpu_busy_s       : boolean;
 
   signal blank_n          : boolean;
   signal hblank_n          : boolean;
   signal vblank_n          : boolean;
 
 begin
+
+
+
+  hcount_o <= std_logic_vector(num_pix_s);
+  vcount_o <= std_logic_vector(num_line_s);
 
   clk_en_10m7_s <= to_boolean_f(clk_en_10m7_i);
   rd_s          <= not to_boolean_f(csr_n_i);
@@ -189,7 +200,7 @@ begin
   -----------------------------------------------------------------------------
   -- Clock Generator
   -----------------------------------------------------------------------------
-  clk_gen_b : entity work.vdp18_clk_gen
+  clk_gen_b : work.vdp18_clk_gen
     port map (
       clk_i         => clk_i,
       clk_en_10m7_i => clk_en_10m7_i,
@@ -202,12 +213,10 @@ begin
   -----------------------------------------------------------------------------
   -- Horizontal and Vertical Timing Generator
   -----------------------------------------------------------------------------
-  hor_vert_b : entity work.vdp18_hor_vert
-    generic map (
-      is_pal_g => is_pal_g
-    )
+  hor_vert_b : work.vdp18_hor_vert
     port map (
       clk_i         => clk_i,
+      pal_i         => pal_i,
       clk_en_5m37_i => clk_en_5m37_s,
       reset_i       => reset_s,
       opmode_i      => opmode_s,
@@ -229,7 +238,7 @@ begin
   -----------------------------------------------------------------------------
   -- Control Module
   -----------------------------------------------------------------------------
-  ctrl_b : entity work.vdp18_ctrl
+  ctrl_b : work.vdp18_ctrl
     port map (
       clk_i         => clk_i,
       clk_en_5m37_i => clk_en_5m37_s,
@@ -245,6 +254,8 @@ begin
       access_type_o => access_type_s,
       vert_active_o => vert_active_s,
       hor_active_o  => hor_active_s,
+      hor_window_o  => hor_window_s,
+      vert_window_o => vert_window_s,
       irq_o         => irq_s
     );
 
@@ -252,7 +263,7 @@ begin
   -----------------------------------------------------------------------------
   -- CPU I/O Module
   -----------------------------------------------------------------------------
-  cpu_io_b : entity work.vdp18_cpuio
+  cpu_io_b : work.vdp18_cpuio
     port map (
       clk_i         => clk_i,
       clk_en_10m7_i => clk_en_10m7_s,
@@ -286,14 +297,16 @@ begin
       reg_col1_o    => reg_col1_s,
       reg_col0_o    => reg_col0_s,
       irq_i         => irq_s,
-      int_n_o       => int_n_o
+      int_n_o       => int_n_o,
+      busy_o        => cpu_busy_s
     );
+  cpu_busy_o <= '1' when cpu_busy_s else '0';
 
 
   -----------------------------------------------------------------------------
   -- VRAM Address Multiplexer
   -----------------------------------------------------------------------------
-  addr_mux_b : entity work.vdp18_addr_mux
+  addr_mux_b : work.vdp18_addr_mux
     port map (
       access_type_i => access_type_s,
       opmode_i      => opmode_s,
@@ -317,7 +330,7 @@ begin
   -----------------------------------------------------------------------------
   -- Pattern Generator
   -----------------------------------------------------------------------------
-  pattern_b : entity work.vdp18_pattern
+  pattern_b : work.vdp18_pattern
     port map (
       clk_i         => clk_i,
       clk_en_5m37_i => clk_en_5m37_s,
@@ -340,7 +353,7 @@ begin
   -----------------------------------------------------------------------------
   -- Sprite Generator
   -----------------------------------------------------------------------------
-  sprite_b : entity work.vdp18_sprite
+  sprite_b : work.vdp18_sprite
     port map (
       clk_i         => clk_i,
       clk_en_5m37_i => clk_en_5m37_s,
@@ -370,7 +383,7 @@ begin
   -----------------------------------------------------------------------------
   -- Color Multiplexer
   -----------------------------------------------------------------------------
-  col_mux_b : entity work.vdp18_col_mux
+  col_mux_b : work.vdp18_col_mux
     generic map (
       compat_rgb_g  => compat_rgb_g
     )
@@ -380,6 +393,8 @@ begin
       reset_i       => reset_s,
       vert_active_i => vert_active_s,
       hor_active_i  => hor_active_s,
+      hor_window_i  => hor_window_s,
+      vert_window_i => vert_window_s,
       border_i      => border_i,
       blank_i       => blank_s,
       hblank_i      => hblank_s,
@@ -398,7 +413,7 @@ begin
       rgb_g_o       => rgb_g_o,
       rgb_b_o       => rgb_b_o
     );
-
+	 
 	 blank_n_o <= '1' when blank_n  else '0';
 	 hblank_o  <= '0' when hblank_n else '1';
 	 vblank_o  <= '0' when vblank_n else '1';

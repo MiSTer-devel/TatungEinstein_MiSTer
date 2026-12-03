@@ -1,5 +1,8 @@
 //============================================================================
 //
+//  Tatung Einstein TC-01 and Einstein 256 for MiSTer
+//  Pierco (Pierre Cornier); clocks by paulb-nl.
+//
 //  This program is free software; you can redistribute it and/or modify it
 //  under the terms of the GNU General Public License as published by the Free
 //  Software Foundation; either version 2 of the License, or (at your option)
@@ -18,160 +21,9 @@
 
 module emu
 (
-	//Master input clock
-	input         CLK_50M,
-
-	//Async reset from top-level module.
-	//Can be used as initial reset.
-	input         RESET,
-
-	//Must be passed to hps_io module
-	inout  [48:0] HPS_BUS,
-
-	//Base video clock. Usually equals to CLK_SYS.
-	output        CLK_VIDEO,
-
-	//Multiple resolutions are supported using different CE_PIXEL rates.
-	//Must be based on CLK_VIDEO
-	output        CE_PIXEL,
-
-	//Video aspect ratio for HDMI. Most retro systems have ratio 4:3.
-	//if VIDEO_ARX[12] or VIDEO_ARY[12] is set then [11:0] contains scaled size instead of aspect ratio.
-	output [12:0] VIDEO_ARX,
-	output [12:0] VIDEO_ARY,
-
-	output  [7:0] VGA_R,
-	output  [7:0] VGA_G,
-	output  [7:0] VGA_B,
-	output        VGA_HS,
-	output        VGA_VS,
-	output        VGA_DE,    // = ~(VBlank | HBlank)
-	output        VGA_F1,
-	output [1:0]  VGA_SL,
-	output        VGA_SCALER, // Force VGA scaler
-	output        VGA_DISABLE, // analog out is off
-
-	input  [11:0] HDMI_WIDTH,
-	input  [11:0] HDMI_HEIGHT,
-	output        HDMI_FREEZE,
-	output        HDMI_BLACKOUT,
-	output        HDMI_BOB_DEINT,
-
-`ifdef MISTER_FB
-	// Use framebuffer in DDRAM (USE_FB=1 in qsf)
-	// FB_FORMAT:
-	//    [2:0] : 011=8bpp(palette) 100=16bpp 101=24bpp 110=32bpp
-	//    [3]   : 0=16bits 565 1=16bits 1555
-	//    [4]   : 0=RGB  1=BGR (for 16/24/32 modes)
-	//
-	// FB_STRIDE either 0 (rounded to 256 bytes) or multiple of pixel size (in bytes)
-	output        FB_EN,
-	output  [4:0] FB_FORMAT,
-	output [11:0] FB_WIDTH,
-	output [11:0] FB_HEIGHT,
-	output [31:0] FB_BASE,
-	output [13:0] FB_STRIDE,
-	input         FB_VBL,
-	input         FB_LL,
-	output        FB_FORCE_BLANK,
-
-`ifdef MISTER_FB_PALETTE
-	// Palette control for 8bit modes.
-	// Ignored for other video modes.
-	output        FB_PAL_CLK,
-	output  [7:0] FB_PAL_ADDR,
-	output [23:0] FB_PAL_DOUT,
-	input  [23:0] FB_PAL_DIN,
-	output        FB_PAL_WR,
-`endif
-`endif
-
-	output        LED_USER,  // 1 - ON, 0 - OFF.
-
-	// b[1]: 0 - LED status is system status OR'd with b[0]
-	//       1 - LED status is controled solely by b[0]
-	// hint: supply 2'b00 to let the system control the LED.
-	output  [1:0] LED_POWER,
-	output  [1:0] LED_DISK,
-
-	// I/O board button press simulation (active high)
-	// b[1]: user button
-	// b[0]: osd button
-	output  [1:0] BUTTONS,
-
-	input         CLK_AUDIO, // 24.576 MHz
-	output [15:0] AUDIO_L,
-	output [15:0] AUDIO_R,
-	output        AUDIO_S,   // 1 - signed audio samples, 0 - unsigned
-	output  [1:0] AUDIO_MIX, // 0 - no mix, 1 - 25%, 2 - 50%, 3 - 100% (mono)
-
-	//ADC
-	inout   [3:0] ADC_BUS,
-
-	//SD-SPI
-	output        SD_SCK,
-	output        SD_MOSI,
-	input         SD_MISO,
-	output        SD_CS,
-	input         SD_CD,
-
-	//High latency DDR3 RAM interface
-	//Use for non-critical time purposes
-	output        DDRAM_CLK,
-	input         DDRAM_BUSY,
-	output  [7:0] DDRAM_BURSTCNT,
-	output [28:0] DDRAM_ADDR,
-	input  [63:0] DDRAM_DOUT,
-	input         DDRAM_DOUT_READY,
-	output        DDRAM_RD,
-	output [63:0] DDRAM_DIN,
-	output  [7:0] DDRAM_BE,
-	output        DDRAM_WE,
-
-	//SDRAM interface with lower latency
-	output        SDRAM_CLK,
-	output        SDRAM_CKE,
-	output [12:0] SDRAM_A,
-	output  [1:0] SDRAM_BA,
-	inout  [15:0] SDRAM_DQ,
-	output        SDRAM_DQML,
-	output        SDRAM_DQMH,
-	output        SDRAM_nCS,
-	output        SDRAM_nCAS,
-	output        SDRAM_nRAS,
-	output        SDRAM_nWE,
-
-`ifdef MISTER_DUAL_SDRAM
-	//Secondary SDRAM
-	//Set all output SDRAM_* signals to Z ASAP if SDRAM2_EN is 0
-	input         SDRAM2_EN,
-	output        SDRAM2_CLK,
-	output [12:0] SDRAM2_A,
-	output  [1:0] SDRAM2_BA,
-	inout  [15:0] SDRAM2_DQ,
-	output        SDRAM2_nCS,
-	output        SDRAM2_nCAS,
-	output        SDRAM2_nRAS,
-	output        SDRAM2_nWE,
-`endif
-
-	input         UART_CTS,
-	output        UART_RTS,
-	input         UART_RXD,
-	output        UART_TXD,
-	output        UART_DTR,
-	input         UART_DSR,
-
-	// Open-drain User port.
-	// 0 - D+/RX
-	// 1 - D-/TX
-	// 2..6 - USR2..USR6
-	// Set USER_OUT to 1 to read from USER_IN.
-	input   [6:0] USER_IN,
-	output  [6:0] USER_OUT,
-
-	input         OSD_STATUS
+	`include "sys/emu_ports.vh"
 );
+
 ///////// Default values for ports not used in this core /////////
 
 assign ADC_BUS  = 'Z;
@@ -179,111 +31,140 @@ assign USER_OUT = '1;
 assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
-assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = '0;  
+assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = '0;
 
-// assign VGA_SL = 0;
 assign VGA_F1 = 0;
 assign VGA_SCALER = 0;
-assign VGA_DISABLE= 0;
+assign VGA_DISABLE = 0;
 assign HDMI_FREEZE = 0;
 assign HDMI_BLACKOUT = 0;
-assign HDMI_BOB_DEINT =0;
+assign HDMI_BOB_DEINT = 0;
 
 assign AUDIO_S = 0;
-//assign AUDIO_L = 0;
-//assign AUDIO_R = 0;
 assign AUDIO_MIX = 0;
 
-assign LED_USER = 0;
 assign LED_DISK = 0;
 assign LED_POWER = 0;
 assign BUTTONS = 0;
 
 //////////////////////////////////////////////////////////////////
 
-wire [1:0] ar = status[9:8];
-wire [2:0] scale = status[5:3];
-wire [2:0] sl = scale ? scale - 1'd1 : 3'd0;
-wire scandoubler = (scale || forced_scandoubler);
-wire freeze_sync;
-
-assign VIDEO_ARX = (!ar) ? 12'd4 : (ar - 1'd1);
-assign VIDEO_ARY = (!ar) ? 12'd3 : 12'd0;
-assign VGA_SL = sl[1:0];
-
-`include "build_id.v" 
+`include "build_id.v"
+// OSD after ~/dev2/osd-standard.md and video-standard.md. Status bits keep
+// their old positions (2 Joystick, 5:3 Scandoubler Fx, 6 Diagnostic ROM,
+// 7 Border, 9:8 Aspect ratio, 10 Model) with the same values, so saved
+// settings stay valid; the new rows use new bits.
+//   live:  Joystick, Swap Alt/Win (input); Aspect ratio, Scale, Scandoubler
+//          Fx (monitor); TC-01 Border and Video standard (the VDP takes them
+//          at the end of a frame)
+//   reset: Model, Diagnostic ROM, 256 Language and 256 Video standard (DIP
+//          switches the MOS reads at boot), latched into cfg
 localparam CONF_STR = {
 	"TatungEinstein;;",
-	"S0,DSK,Mount Disk 0:;",
- 	//"S1,DSK,Mount Disk 1:;",
 	"-;",
-	"O89,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"O35,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+	"S0,DSK,Pri. disk 0;",
+	"S1,DSK,Disk 1;",
+	"F0,ROMBIN,Load ROM;",
 	"-;",
-	"OA,Einstein Version,TC01,256;",
+	"P1,Machine;",
+	"P2,Video;",
+	"P3,Input;",
+	"H2P5,Advanced;",
+	"h2-;",
 	"-;",
-	"O2,Joystick,Digital,Analog;",
-	"O6,Diagnostic ROM mounted,Off,On;",
-	"O7,Border,Off,On;",
-	"-;",
-	"T0,Reset;",
-	"R0,Reset and close OSD;",
-	"V,v",`BUILD_DATE 
+	"h0-,Changes pending;",
+	"R[0],Apply and reset;",
+
+	"P1O[10],Model,TC-01,256;",
+	"H1P1O[15:14],Language,English,ASCII,German,Spanish;",
+	"h1P1-;",
+
+	"P2O[13],Video standard,PAL,NTSC;",
+	"H2P2O[7],Border,Off,On;",
+	"h2P2-;",
+	"P2-;",
+	"P2O[9:8],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+	"P2O[12:11],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+	"P2O[5:3],Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+
+	"P3O[2],Joystick,Digital,Analog;",
+	"P3O[16],Swap Alt/Win keys,No,Yes;",
+
+	"P5O[6],Diagnostic ROM,Off,On;",
+
+	"J,Fire;",
+	"V,v",`BUILD_DATE
 };
 
-wire        direct_video;
-wire [21:0] gamma_bus;
+wire         clk_sys;
 wire forced_scandoubler;
-wire  [1:0] buttons;
-wire [31:0] status;
-wire [10:0] ps2_key;
-wire [31:0] sd_lba;
-wire  [1:0] sd_rd;
-wire  [1:0] sd_wr;
-wire        sd_ack;
-wire  [8:0] sd_buff_addr;
-wire  [7:0] sd_buff_dout;
-wire  [7:0] sd_buff_din;
-wire        sd_buff_wr;
-wire  [1:0] img_mounted;
-wire  [1:0] img_readonly;
-wire [63:0] img_size;
+wire  [21:0] gamma_bus;
+wire   [1:0] buttons;
+wire [127:0] status;
+wire  [10:0] ps2_key;
 
-wire [15:0] joystick_0;
-wire [15:0] joystick_1;
-wire [15:0] joystick_analog_0;
-wire [15:0] joystick_analog_1;
+wire   [1:0] img_mounted;
+wire         img_readonly;
+wire  [63:0] img_size;
+wire  [31:0] sd_lba[2];
+wire   [1:0] sd_rd, sd_wr, sd_ack;
+wire   [8:0] sd_buff_addr;
+wire   [7:0] sd_buff_dout;
+wire   [7:0] sd_buff_din[2];
+wire         sd_buff_wr;
 
-hps_io #(.CONF_STR(CONF_STR)) hps_io
+wire         ioctl_download;
+wire  [15:0] ioctl_index;
+wire         ioctl_wr;
+wire  [26:0] ioctl_addr;
+wire   [7:0] ioctl_dout;
+
+wire  [31:0] joystick_0;
+wire  [31:0] joystick_1;
+wire  [15:0] joystick_analog_0;
+wire  [15:0] joystick_analog_1;
+
+wire         pending;
+wire         alpha_led;
+
+hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
 	.EXT_BUS(),
-	.gamma_bus(),
 
 	.forced_scandoubler(forced_scandoubler),
 	.gamma_bus(gamma_bus),
-	.direct_video(direct_video),
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({status[5]}),
-	
+	// bit 0: "Changes pending"; bit 1: TC-01 in the OSD (hides 256-only rows);
+	// bit 2: 256 in the OSD (hides TC-01-only rows)
+	.status_menumask({13'd0, status[10], ~status[10], pending}),
+
 	.ps2_key(ps2_key),
+	.ps2_kbd_led_use(3'b001),
+	.ps2_kbd_led_status({2'b00, alpha_led}),
 
+	.ioctl_download(ioctl_download),
+	.ioctl_index(ioctl_index),
+	.ioctl_wr(ioctl_wr),
+	.ioctl_addr(ioctl_addr),
+	.ioctl_dout(ioctl_dout),
+	.ioctl_wait(1'b0),
 
-	.sd_lba('{sd_lba}),
+	.img_mounted(img_mounted),
+	.img_readonly(img_readonly),
+	.img_size(img_size),
+	.sd_lba(sd_lba),
+	.sd_blk_cnt('{6'd0, 6'd0}),
 	.sd_rd(sd_rd),
 	.sd_wr(sd_wr),
 	.sd_ack(sd_ack),
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout),
-	.sd_buff_din('{sd_buff_din}),
+	.sd_buff_din(sd_buff_din),
 	.sd_buff_wr(sd_buff_wr),
-
-	.img_mounted(img_mounted),
-	.img_readonly(img_readonly),
-	.img_size(img_size),
 
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
@@ -291,11 +172,26 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.joystick_l_analog_1(joystick_analog_1)
 );
 
-wire m256 = status[10];
+///////////////////////   RESET   ////////////////////////////////
+
+// Load ROM (index 0; also boot0.rom at core start) writes the running model's
+// MOS and holds the machine in reset while it loads.
+wire rom_dl = ioctl_download && ioctl_index[7:0] == 8'h00;
+
+// Settings the machine runs with, taken from the OSD at every reset
+// (osd-standard rule 1). Not while a ROM loads: the ROM goes to the model
+// that is running, and the clock must not change under the download.
+reg  [127:0] cfg = 0;
+wire reset_req = RESET | status[0] | buttons[1];
+always @(posedge clk_sys) if (reset_req) cfg <= status;
+
+wire m256 = cfg[10];
+
+assign pending = (status[10] != cfg[10]) |
+                 (~status[10] & (status[6] != cfg[6])) |
+                 ( status[10] & ({status[15:13]} != {cfg[15:13]}));
 
 ///////////////////////   CLOCKS   ///////////////////////////////
-
-wire clk_sys;
 
 wire [63:0] reconfig_to_pll;
 wire [63:0] reconfig_from_pll;
@@ -327,19 +223,27 @@ pll_cfg pll_cfg
 	.reconfig_from_pll(reconfig_from_pll)
 );
 
+// The model's clock (paulb-nl): the PLL's fractional multiplier is rewritten
+// when the running model changes (cfg, so only at a reset). VCO = 50 MHz x
+// (8 + K / 2^32), clk_sys = VCO / 19:
+//   TC-01 21.375 MHz    K = 526133494   (VDP 10.6875 MHz, schematic)
+//   256   21.47727 MHz  K = 693047090   (V9938 21.477 MHz)
+// pll_hold keeps the machine in reset while the PLL is rewritten and settles
+// (about 2.6 ms at 50 MHz).
+reg  [2:0] pll_state = 0;
+reg [16:0] pll_hold = '1;
 always @(posedge CLK_50M) begin
 	reg m256_l = 0, m256_ll = 0;
-	reg [2:0] state = 0;
 
 	m256_l  <= m256;
 	m256_ll <= m256_l;
 
 	cfg_write <= 0;
-	if(m256_ll != m256_l) state <= 1;
+	if(m256_ll != m256_l) pll_state <= 1;
 
 	if(!cfg_waitrequest) begin
-		if(state) state<=state+1'd1;
-		case(state)
+		if(pll_state) pll_state <= pll_state + 1'd1;
+		case(pll_state)
 			1: begin
 					cfg_address <= 0;
 					cfg_data <= 0;
@@ -357,12 +261,16 @@ always @(posedge CLK_50M) begin
 				end
 		endcase
 	end
+
+	if(pll_state || m256_ll != m256_l) pll_hold <= '1;
+	else if(pll_hold) pll_hold <= pll_hold - 1'd1;
 end
 
-reg old_mode;
-always @(posedge clk_sys) old_mode <= status[10];
+reg [1:0] pll_busy_s = '1;
+always @(posedge clk_sys) pll_busy_s <= {pll_busy_s[0], |pll_hold};
 
-wire reset = RESET | status[0] | buttons[1] | (old_mode^status[10]);
+reg reset = 1'b1;
+always @(posedge clk_sys) reset <= reset_req | rom_dl | pll_busy_s[1];
 
 localparam MCLK_TC01 = 21375000; // TC01 schematics says 10.6875MHz for VDP
 localparam MCLK_256  = 21477270;
@@ -384,27 +292,72 @@ end
 reg clk_en_10_68m;
 always @(posedge clk_sys) clk_en_10_68m <= ~clk_en_10_68m;
 
+///////////////////////   LOAD ROM   /////////////////////////////
 
-//////////////////////////////////////////////////////////////////
+// An 8 KB file (MOS 1.2 / 1.21) is mirrored at 2000h, as in its 2764 socket.
+reg rom_8k_tc01 = 0, rom_8k_256 = 0;
+always @(posedge clk_sys) begin
+	reg old_dl;
+	reg [26:0] last;
+
+	old_dl <= rom_dl;
+	if (rom_dl && ioctl_wr) last <= ioctl_addr;
+	if (old_dl & ~rom_dl) begin
+		if (m256) rom_8k_256  <= last < 27'h2000;
+		else      rom_8k_tc01 <= last < 27'h2000;
+	end
+end
+
+///////////////////////   KEYBOARD   /////////////////////////////
+
+// Swap Alt/Win keys (osd-standard rule 8): left Alt <-> left Win, right Alt
+// <-> right Win. Alt is the Einstein's GRAPH key.
+reg [10:0] kbd_key;
+always @(*) begin
+	kbd_key = ps2_key;
+	if (status[16]) begin
+		case ({ps2_key[8], ps2_key[7:0]})
+			9'h011: kbd_key[8:0] = 9'h11F; // left Alt  -> left Win
+			9'h111: kbd_key[8:0] = 9'h127; // right Alt -> right Win
+			9'h11F: kbd_key[8:0] = 9'h011; // left Win  -> left Alt
+			9'h127: kbd_key[8:0] = 9'h111; // right Win -> right Alt
+			default: ;
+		endcase
+	end
+end
 
 wire [7:0] kb_row;
 wire [7:0] kb_col;
 wire shift, ctrl, graph;
 wire press_btn;
+wire alpha_key;
 
 keyboard keyboard(
   .clk_sys(clk_sys),
   .reset(reset),
-  .ps2_key(ps2_key),
+  .ps2_key(kbd_key),
   .addr(kb_row),
   .kb_cols(kb_col),
+  .kblayout(1'b0),
+  .Fn(),
   .modif({ ctrl, graph, shift }),
-  .press_btn(press_btn)
+  .press_btn(press_btn),
+  .alpha_key(alpha_key)
 );
+
+///////////////////////   MACHINE   //////////////////////////////
 
 wire [9:0] sound;
 assign AUDIO_L = { sound, 5'd0 };
 assign AUDIO_R = { sound, 5'd0 };
+
+wire [7:0] vga_red, vga_green, vga_blue;
+wire vga_hsync, vga_vsync;
+wire vga_hblank, vga_vblank;
+wire ce_pix;
+wire fdc_busy;
+
+assign LED_USER = fdc_busy | ioctl_download;
 
 tatung tatung
 (
@@ -421,71 +374,130 @@ tatung tatung
 	.vga_vblank(vga_vblank),
 	.vga_hsync(vga_hsync),
 	.vga_vsync(vga_vsync),
-	
+	.ce_pix(ce_pix),
+
 	.sound(sound),
-	
+
 	.kb_row(kb_row),
 	.kb_col(kb_col),
 	.kb_shift(shift),
 	.kb_ctrl(ctrl),
 	.kb_graph(graph),
 	.kb_down(press_btn),
+	.kb_alpha(alpha_key),
 
 	.img_mounted(img_mounted),
 	.img_readonly(img_readonly),
 	.img_size(img_size),
-
-	.sd_lba(sd_lba),
+	.sd_lba0(sd_lba[0]),
+	.sd_lba1(sd_lba[1]),
 	.sd_rd(sd_rd),
 	.sd_wr(sd_wr),
-	.sd_ack(|sd_ack),
+	.sd_ack(sd_ack),
 	.sd_buff_addr(sd_buff_addr),
 	.sd_dout(sd_buff_dout),
-	.sd_din(sd_buff_din),
+	.sd_din0(sd_buff_din[0]),
+	.sd_din1(sd_buff_din[1]),
 	.sd_dout_strobe(sd_buff_wr),
+	.fdc_busy(fdc_busy),
+
+	.rom_wr(rom_dl && ioctl_wr && ioctl_addr < 27'h4000),
+	.rom_waddr(ioctl_addr[13:0]),
+	.rom_wdata(ioctl_dout),
+	.rom_8k(m256 ? rom_8k_256 : rom_8k_tc01),
 
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),
 	.joystick_analog_0(joystick_analog_0),
-   .joystick_analog_1(joystick_analog_1),
+	.joystick_analog_1(joystick_analog_1),
 
-	.diagnostic(status[6]),
+	.diagnostic(cfg[6] & ~m256),
 	.border(status[7]),
+	.pal(m256 ? ~cfg[13] : ~status[13]),
+	.language(cfg[15:14]),
 	.analog(status[2]),
 	.m256(m256),
-	.scandoubler(scandoubler)
+	.alpha_led(alpha_led)
 );
 
-wire [7:0] vga_red, vga_green, vga_blue;
-wire vga_hsync, vga_vsync;
-wire vga_hblank, vga_vblank;
+///////////////////////   VIDEO   ////////////////////////////////
+
+// Aspect ratio, Scale and Scandoubler Fx change the monitor, not the machine:
+// they act at once (video-standard.md rule 3).
+// Fx: 0 None, 1 HQ2x, 2-4 CRT 25/50/75% (VGA_SL 1-3).
+wire [2:0] sfx = status[5:3];
+wire [2:0] sl3 = sfx - 3'd1;
+wire [1:0] sl  = (sfx >= 3'd2 && sfx <= 3'd4) ? sl3[1:0] : 2'd0;
+assign VGA_SL = sl;
+
+// The 256's dots come at 10.74 MHz, half of CLK_VIDEO: the scandoubler still
+// doubles them, HQ2x needs 4x and is left out on the 256.
+wire scandoubler = (sfx != 3'd0) || forced_scandoubler;
 
 assign CLK_VIDEO = clk_sys;
-wire ce_pix = pxcnt[1];
-reg [1:0] pxcnt;
 
+reg hs_o, vs_o;
 always @(posedge CLK_VIDEO) begin
-	pxcnt <= pxcnt + 1'd1;
+	hs_o <= vga_hsync;
+	if (~hs_o & vga_hsync) vs_o <= vga_vsync;
 end
 
-video_mixer #(.GAMMA(1), .LINE_LENGTH(256)) video_mixer
+wire vga_de;
+wire freeze_sync;
+
+video_mixer #(.LINE_LENGTH(640), .GAMMA(1)) video_mixer
 (
-   .*,
+	.*,
 
-   .CLK_VIDEO(clk_sys),
-   .ce_pix(ce_pix),
+	.ce_pix(ce_pix),
+	.scandoubler(scandoubler),
+	.hq2x(sfx == 3'd1 && ~m256),
 
-   .hq2x(scale==1),
+	.VGA_DE(vga_de),
+	.R(vga_red),
+	.G(vga_green),
+	.B(vga_blue),
 
-   .R(vga_red),
-   .G(vga_green),
-   .B(vga_blue),
-
-   .HSync(vga_hsync),
-   .VSync(vga_vsync),
-   .HBlank(vga_hblank),
-   .VBlank(vga_vblank)
+	// Positive pulses.
+	.HSync(hs_o),
+	.VSync(vs_o),
+	.HBlank(vga_hblank),
+	.VBlank(vga_vblank)
 );
 
+// Original aspect ratio (video-standard.md, Sizes): ARX:ARY = hsize x PAR :
+// vsize, PAR = square-pixel rate / pixel rate. Square-pixel rate: PAL 7.375
+// MHz, NTSC 6.1364 MHz. Sizes as the scaler receives them:
+//   TC-01, TMS9129 at 5.34375 MHz (21.375 / 4):
+//     PAL   256 x 192  -> 1.8402   944:513
+//     NTSC  256 x 192  -> 1.5311   320:209
+//     PAL   284 x 292  -> 1.3422   671:500    (Border = On)
+//     NTSC  284 x 241  -> 1.3532  1353:1000   (Border = On)
+//   256, V9938 at 10.7386 MHz (21.477 / 2), 15 kHz output: the window runs
+//   H_CNT 170-1366 of 1368 (598 dots), lines 40-524 / 40-626 in half lines:
+//     PAL   598 x 293  -> 1.4016   701:500
+//     NTSC  598 x 242  -> 1.4120   353:250
+// The 256's line standard is the DIP (cfg), the VDP's R#9 follows it.
+wire [1:0] ar = status[9:8];
+reg [11:0] orig_x, orig_y;
+always @(posedge CLK_VIDEO) begin
+	if (m256)
+		{orig_x, orig_y} <= cfg[13] ? {12'd353, 12'd250} : {12'd701, 12'd500};
+	else if (~status[7])
+		{orig_x, orig_y} <= status[13] ? {12'd320, 12'd209} : {12'd944, 12'd513};
+	else
+		{orig_x, orig_y} <= status[13] ? {12'd1353, 12'd1000} : {12'd671, 12'd500};
+end
+
+video_freak video_freak
+(
+	.*,
+	.VGA_DE_IN(vga_de),
+	.ARX((!ar) ? orig_x : {10'd0, ar - 2'd1}),
+	.ARY((!ar) ? orig_y : 12'd0),
+	.CROP_SIZE(12'd0),
+	.CROP_OFF(5'd0),
+	.SCALE({1'b0, status[12:11]})
+);
 
 endmodule

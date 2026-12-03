@@ -91,6 +91,9 @@ reg   [1:0] wd_size_code;
 
 wire  [7:0] buff_dout;
 reg   [1:0] sd_block = 0;
+reg         buff_wr;    // RWMODE only; buff_wr and spt_addr are declared outside
+reg   [7:0] spt_addr;   // the generate blocks so the code outside them can name
+                        // them (Verilator)
 reg         format;
 generate
 	if(RWMODE) begin
@@ -108,7 +111,6 @@ generate
 			.wren_b(wre & buff_wr & (addr == A_DATA) & ~scan_active),
 			.q_b(buff_dout)
 		);
-		reg buff_wr;
 	end else begin
 		assign buff_dout   = 0;
 		assign sd_buff_din = 0;
@@ -272,13 +274,18 @@ end
 reg reset_spin;
 reg [23:0] spin_cnt = 0;
 reg motor_spin_up_done;
-always @(posedge s_index) begin
-  if (reset_spin) begin
-    spin_cnt <= 24'd0;
-    motor_spin_up_done <= 1'b0;
+reg old_index;
+// counted on clk_sys at each index pulse (was clocked by s_index itself)
+always @(posedge clk_sys) begin
+  old_index <= s_index;
+  if (~old_index & s_index) begin
+    if (reset_spin) begin
+      spin_cnt <= 24'd0;
+      motor_spin_up_done <= 1'b0;
+    end
+    spin_cnt <= spin_cnt + 24'd1;
+    if (spin_cnt > 6) motor_spin_up_done <= 1'b1;
   end
-  spin_cnt <= spin_cnt + 24'd1;
-  if (spin_cnt > 6) motor_spin_up_done <= 1'b1;
 end
   
   
@@ -804,7 +811,6 @@ generate
 		reg [53:0] edsk[1992];
 		reg  [7:0] spt[166];
 
-		reg  [7:0] spt_addr;
 		always @(posedge clk_sys) begin
 			{edsk_track,edsk_side,edsk_trackf,edsk_sidef,edsk_sector,edsk_sizecode,edsk_offset} <= edsk[edsk_addr];
 			edsk_spt <= spt[spt_addr];

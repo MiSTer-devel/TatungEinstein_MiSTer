@@ -8,7 +8,6 @@ set_global_assignment -name VERILOG_FILE rtl/dpram.v
 set_global_assignment -name VERILOG_FILE rtl/tatung.v
 set_global_assignment -name VERILOG_FILE rtl/x74138.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/keyboard.sv
-set_global_assignment -name VERILOG_FILE rtl/T7475.v
 set_global_assignment -name VERILOG_FILE rtl/T74148.v
 set_global_assignment -name VERILOG_FILE rtl/T74244.v
 
@@ -30,6 +29,7 @@ set_global_assignment -name VHDL_FILE rtl/vdp18/vdp18_addr_mux.vhd
 set_global_assignment -name VHDL_FILE rtl/vdp18/vdp18_core.vhd
 
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/fdc/wd1793.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/einstein_fdc.sv
 
 set_global_assignment -name VERILOG_FILE rtl/ADC0844.v
 

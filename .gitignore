@@ -38,3 +38,7 @@ c5_pin_model_dump.txt
 *_netlist
 *.cdf
 **/.DS_Store
+output_files.*.log
+verilator/obj_*/
+verilator/out/
+verilator/gen/
