@@ -20,7 +20,7 @@ static std::string outdir = "out", wav_path, rom_path, disk_path[2], ram_dump;
 static bool m256 = false, ntsc = false, border = false, diag = false;
 static int language = 0, run_frames = 300, every = 0;
 static std::set<int> shots, text_frames;
-static bool text_end = false, psg_log = false, io_log = false;
+static bool text_end = false, psg_log = false, io_log = false, probe = false;
 
 // ---------------------------------------------------------------- PNG
 static void put32(std::vector<uint8_t>& v, uint32_t x) {
@@ -106,13 +106,17 @@ static void schedule_text(int f, const std::string& t) {
         size_t q = chord.find('+', p); if (q == std::string::npos) q = chord.size();
         uint8_t code; bool ext;
         std::string n = chord.substr(p, q - p); bool sh;
-        if (key_name(n, code, ext)) keys.push_back({code, ext, true});
+        if (n.size() == 3 && n[0] == 'x') keys.push_back({(uint8_t)strtol(n.c_str() + 1, nullptr, 16), false, true});
+        else if (n.size() == 4 && n[0] == 'e') keys.push_back({(uint8_t)strtol(n.c_str() + 2, nullptr, 16), true, true});
+        else if (key_name(n, code, ext)) keys.push_back({code, ext, true});
         else if (n.size() == 1 && char_code(n[0], code, sh)) keys.push_back({code, false, true});
         else fprintf(stderr, "unknown key %s\n", chord.substr(p, q - p).c_str());
         p = q + 1;
       }
       for (size_t j = 0; j < keys.size(); j++) sched.push_back({f + (int)j, keys[j]});
-      for (auto& k : keys) sched.push_back({f + 6, {k.code, k.ext, false}});
+      // released in reverse order, a frame apart: the MOS reads CTRL when BREAK
+      // is released, so Ctrl-BREAK needs CTRL still down then
+      for (size_t j = keys.size(); j-- > 0;) sched.push_back({f + 6 + (int)(keys.size() - 1 - j), {keys[j].code, keys[j].ext, false}});
       f += 9;
       continue;
     }
@@ -285,6 +289,7 @@ int main(int argc, char** argv) {
     else if (a == "--wav") wav_path = next();
     else if (a == "--psg-log") psg_log = true;
     else if (a == "--io-log") io_log = true;
+    else if (a == "--probe") probe = true;
     else if (a == "--ram-dump") ram_dump = next();
     else if (a == "--outdir") outdir = next();
     else if (a == "--help" || a == "-h") { usage(); return 0; }
@@ -348,6 +353,23 @@ int main(int argc, char** argv) {
       prev_psg_wr = wr;
     }
 
+    if (probe) {
+      auto* r = top->rootp;
+      static uint8_t p2, p3, pi, pr, ps; static long n2, n3, ni, nr, ns;
+      uint8_t z2 = r->einstein_sim__DOT__tatung__DOT__ctc__DOT__ch2__DOT__zc_to;
+      uint8_t z3 = r->einstein_sim__DOT__tatung__DOT__ctc__DOT__ch3__DOT__zc_to;
+      uint8_t q3 = r->einstein_sim__DOT__tatung__DOT__ctc__DOT__ch3__DOT__int_req;
+      uint8_t s3 = r->einstein_sim__DOT__tatung__DOT__ctc__DOT__ch3__DOT__int_srv;
+      uint8_t in = !r->einstein_sim__DOT__tatung__DOT__int_n;
+      n2 += z2 && !p2; n3 += z3 && !p3; nr += q3 && !pr; ns += s3 && !ps; ni += in && !pi;
+      p2 = z2; p3 = z3; pr = q3; ps = s3; pi = in;
+      static int lastf = -1;
+      if (frame != lastf && frame % 25 == 0) {
+        lastf = frame;
+        printf("probe f%d ch2_zc %ld ch3_zc %ld ch3_req %ld ch3_srv %ld (now %d) cpu_int %ld int_n %d ch3_cnt %02X\n", frame, n2, n3, nr, ns, s3, ni,
+               r->einstein_sim__DOT__tatung__DOT__int_n, r->einstein_sim__DOT__tatung__DOT__ctc__DOT__ch3__DOT__tc_cnt);
+      }
+    }
     if (io_log) {
       auto* r = top->rootp;
       static bool prev_io = false;

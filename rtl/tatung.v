@@ -118,16 +118,14 @@ wire INA_n = m1_n | iorq_n;
 wire [3:0] T75q;
 wire [2:0] T148q;
 wire [7:0] int_vect;
-reg old_T148gs, old_ctc_int_n;
-
+// /INT is the wired OR of the CTC (and PIO) and the I056 priority encoder's
+// GS, a level, as on the board. It was set on a falling edge of either and
+// cleared by any acknowledge, so a CTC request made while another interrupt
+// was acknowledged was lost and the CTC stayed waiting for its acknowledge
+// (Lazy Jones's music on CTC channel 3 never played).
 always @(posedge clk_sys) begin
-  old_T148gs <= T148gs;
-  old_ctc_int_n <= ctc_int_n;
   I054c <= INA_n | T148gs;
-  if (reset | ~INA_n)
-    int_n <= 1'b1;
-  else if ((~T148gs & old_T148gs)|(old_ctc_int_n & ~ctc_int_n))
-    int_n <= 1'b0;
+  int_n <= reset | (ctc_int_n & T148gs);
 end
 
 // I057 (74LS75): transparent while I054c is high, holds during the interrupt
@@ -570,6 +568,7 @@ z80reti z80reti(
   .I_M1_n(m1_n),
   .I_MREQ_n(mreq_n),
   .I_IORQ_n(iorq_n),
+  .I_D(cpu_din),      // opcode fetches: RETI (ED 4D) ends the CTC's service
   .O_RETI(zreti),
   .O_SPM1(zspm1)
 );

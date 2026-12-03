@@ -16,7 +16,7 @@ Menu
 | (top) | Load ROM | Replaces the MOS ROM (8 or 16 KB) until the core is reloaded. Name it `boot0.rom` (or `boot.rom`) in `games/TatungEinstein` to load it at start-up. |
 | Machine | Model | TC-01 or Einstein 256. |
 | Machine | Language | 256 only: the DIP switches the MOS reads (English, ASCII, German, Spanish). |
-| Video | Video standard | 256 only: PAL (50 Hz) or NTSC (60 Hz) DIP switch. The TC-01 is always PAL, as the real TMS9129. |
+| Video | Video standard | PAL (50 Hz, the UK machines) or NTSC (60 Hz). On the 256 it is also the DIP switch the MOS reads. |
 | Video | Border | TC-01 only: show the overscan border. |
 | Video | Aspect ratio, Scale, Scandoubler Fx | Standard MiSTer video options. HQ2x is TC-01 only. |
 | Input | Joystick, Swap Alt/Win keys | |
@@ -45,7 +45,7 @@ The sound and picture faults reported on the forum and in issues #3, #5 and #7 c
 - The 256's VDP interrupt mask is on port 80h (it was on 27h), as the 256 MOS expects.
 - The alpha lock latch is on port 22h, and the 256's ALPHA key and DIP switches are readable.
 - The V9938 output is no longer scan-doubled twice, and it's sampled at its real dot clock (512-dot modes lost pixels).
-- The TC-01 runs at 50 Hz PAL, as the TMS9129 does.
+- The TC-01 runs at 50 Hz PAL by default, as the UK machines with the TMS9129 did (it was 60 Hz NTSC).
 - The drive select register works, with two drives.
 - The `sys` framework is updated to the current Template_MiSTer.
 

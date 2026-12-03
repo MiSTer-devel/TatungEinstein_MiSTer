@@ -112,8 +112,9 @@ assign cs2 = (I_A==2'b10);
 assign cs3 = (I_A==2'b11);
 assign wrcs = ~I_CS_n & ~I_WR_n; // write signal
 
-// event's
-assign we 	= ~wrcs_r & wrcs;
+// event's: the write strobe sampled on I_CLKEN, as the channels act only on
+// I_CLKEN (a clk_sys-wide edge pulse missed most writes when I_CLKEN < 1)
+assign we 	= ~wrcs_r & wrcs & I_CLKEN;
 
 // Daisy Chain Signal
 assign iei0  = I_IEI;
@@ -134,7 +135,7 @@ begin
 		wrcs_r	<= 1'b0;
 	end else begin
 		// sampliing Z80 signals
-		wrcs_r <= wrcs;
+		if(I_CLKEN) wrcs_r <= wrcs;
 
 		// vector write
 		if(cs0 & we & ~I_D[0] & ~tcm)
@@ -290,6 +291,10 @@ reg int_srv;
 reg int_sync;
 
 wire to = (tc_cnt==1);
+// ZC/TO: one I_CLKEN-wide pulse each time the count reaches zero. It was
+// (tc_cnt==1) itself, which never falls with a time constant of 1, so a
+// channel counting another's ZC/TO (Lazy Jones: CH2 -> CH3) never counted.
+reg zc_to;
 wire cnt_en = ( cnt_mode ? (~trg_r1 & trg_r2) :
 							 pris256 ? I_CLKEN_256 : I_CLKEN_16 ) & ~reset_cnt;
 
@@ -309,6 +314,7 @@ begin
 
 		trg_r1		<= 1'b0;
 		trg_r2		<= 1'b0;
+		zc_to		<= 1'b0;
 
 		int_req 	<= 1'b0;
 		int_srv 	<= 1'b0;
@@ -332,6 +338,7 @@ begin
 		end
 
 		// countup / preload
+		zc_to <= cnt_en & to;
 		if(cnt_en)
 		begin
 			if(to)
@@ -386,7 +393,7 @@ end
 assign O_INT = int_sync;
 assign O_IEO = I_IEI & ~int_sync & ~int_srv;
 assign O_D	 = tc_cnt;
-assign O_TO  = to;
+assign O_TO  = zc_to;
 assign O_TCM = next_tc;
 
 endmodule
