@@ -232,7 +232,10 @@ wire  [7:0] wdreg_status = {
 	cmd_mode == 0 ? motor_spin_up_done : 1'b0,
 	s_seekerr,
 	s_crcerr,
-	cmd_mode == 0 ? (EDSK ? edsk_track == 0 : disk_track == 0) : s_lostdata,
+	// TR00 is the head position. It was the track of the last sector looked up
+	// in an EDSK image, so after a disk had been read a Restore reported "not
+	// on track 0" (diagnostic ROM FDC test after a reset).
+	cmd_mode == 0 ? disk_track == 0 : s_lostdata,
 	cmd_mode == 0 ? s_index : s_drq,
 	s_busy
 };

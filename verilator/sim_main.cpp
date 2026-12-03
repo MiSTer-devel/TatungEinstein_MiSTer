@@ -251,6 +251,7 @@ static void usage() {
          "  --ntsc           60 Hz (TC-01 VDP; 256 DIP 1)\n"
          "  --border         TC-01 border on\n"
          "  --diag           diagnostic ROM\n"
+         "  --diag-at F      at frame F: diagnostic ROM on and reset (as OSD Apply and reset)\n"
          "  --pc-keys        PC keyboard layout (symbolic)\n"
          "  --lang N         256 language DIP (0-3)\n"
          "  --rom FILE       Load ROM (the MOS of the model)\n"
@@ -267,6 +268,8 @@ static void usage() {
          "  --outdir DIR     PNGs (default out)\n");
 }
 
+static int diag_at = -1;
+
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   std::vector<std::pair<int, std::string>> typed;
@@ -277,6 +280,7 @@ int main(int argc, char** argv) {
     else if (a == "--ntsc") ntsc = true;
     else if (a == "--border") border = true;
     else if (a == "--diag") diag = true;
+    else if (a == "--diag-at") diag_at = atoi(next().c_str());
     else if (a == "--lang") language = atoi(next().c_str());
     else if (a == "--rom") rom_path = next();
     else if (a == "--disk") disk_path[0] = next();
@@ -332,6 +336,12 @@ int main(int argc, char** argv) {
   uint64_t ps2_wait = 0;
 
   while (frame < run_frames) {
+    if (diag_at >= 0 && frame == diag_at) {
+      diag_at = -1; top->diagnostic = 1; top->reset = 1;
+      for (int i = 0; i < 2000; i++) tick();
+      top->reset = 0;
+      printf("f%d: diagnostic on, reset\n", frame);
+    }
     tick();
     sd_step();
 
