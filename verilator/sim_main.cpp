@@ -1,0 +1,404 @@
+// Einstein core simulator (Verilator). See README.md.
+#include "Veinstein_sim.h"
+#include "Veinstein_sim___024root.h"
+#include "verilated.h"
+#include <zlib.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <set>
+#include <map>
+#include <algorithm>
+
+static Veinstein_sim* top;
+static uint64_t cycles = 0;
+static double clk_hz = 21375000.0;
+
+static std::string outdir = "out", wav_path, rom_path, disk_path[2], ram_dump;
+static bool m256 = false, ntsc = false, border = false, diag = false;
+static int language = 0, run_frames = 300, every = 0;
+static std::set<int> shots, text_frames;
+static bool text_end = false, psg_log = false, io_log = false;
+
+// ---------------------------------------------------------------- PNG
+static void put32(std::vector<uint8_t>& v, uint32_t x) {
+  v.push_back(x >> 24); v.push_back(x >> 16); v.push_back(x >> 8); v.push_back(x);
+}
+static void chunk(FILE* f, const char* type, const std::vector<uint8_t>& data) {
+  std::vector<uint8_t> b; put32(b, data.size());
+  b.insert(b.end(), type, type + 4); b.insert(b.end(), data.begin(), data.end());
+  uint32_t crc = crc32(0, b.data() + 4, b.size() - 4);
+  put32(b, crc); fwrite(b.data(), 1, b.size(), f);
+}
+static bool write_png(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb, int stride) {
+  FILE* f = fopen(path.c_str(), "wb"); if (!f) return false;
+  static const uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10}; fwrite(sig, 1, 8, f);
+  std::vector<uint8_t> ihdr; put32(ihdr, w); put32(ihdr, h);
+  ihdr.push_back(8); ihdr.push_back(2); ihdr.push_back(0); ihdr.push_back(0); ihdr.push_back(0);
+  chunk(f, "IHDR", ihdr);
+  std::vector<uint8_t> raw; raw.reserve((w * 3 + 1) * h);
+  for (int y = 0; y < h; y++) { raw.push_back(0); raw.insert(raw.end(), &rgb[y * stride * 3], &rgb[y * stride * 3] + w * 3); }
+  uLongf zl = compressBound(raw.size()); std::vector<uint8_t> z(zl);
+  compress2(z.data(), &zl, raw.data(), raw.size(), 6); z.resize(zl);
+  chunk(f, "IDAT", z); chunk(f, "IEND", {}); fclose(f); return true;
+}
+
+// ---------------------------------------------------------------- video
+// The active picture as the scaler gets it: ce_pix pulses while neither blank
+// is set; a line ends at the start of HBlank, a frame at the start of VSync.
+static const int FB_W = 800, FB_H = 640;
+static std::vector<uint8_t> fb(FB_W * FB_H * 3);
+static int vx = 0, vy = 0, line_w = 0, max_w = 0, frame = 0;
+static std::map<int, int> widths;          // line width -> count, this frame
+static bool prev_hb = true, prev_vs = false, line_px = false;
+static uint64_t frame_start = 0, last_frame_len = 0;
+
+// ---------------------------------------------------------------- PS/2
+// PS/2 set-2 codes for the keys rtl/keyboard.sv maps. Typed as the Einstein
+// keyboard has them: Shift+2 is ", Shift+8 is (, Shift+9 is ).
+struct PS2 { uint8_t code; bool ext, press; };
+struct Sched { int frame; PS2 ev; };
+static std::vector<Sched> sched;
+static int ps2_toggle = 0;
+
+static bool char_code(char c, uint8_t& code, bool& shift) {
+  static const uint8_t lc[26] = {0x1C,0x32,0x21,0x23,0x24,0x2B,0x34,0x33,0x43,0x3B,0x42,0x4B,0x3A,
+                                 0x31,0x44,0x4D,0x15,0x2D,0x1B,0x2C,0x3C,0x2A,0x1D,0x22,0x35,0x1A};
+  static const uint8_t dc[10] = {0x45,0x16,0x1E,0x26,0x25,0x2E,0x36,0x3D,0x3E,0x46};
+  shift = false;
+  if (c >= 'A' && c <= 'Z') { code = lc[c - 'A']; return true; }
+  if (c >= 'a' && c <= 'z') { code = lc[c - 'a']; return true; }
+  if (c >= '0' && c <= '9') { code = dc[c - '0']; return true; }
+  switch (c) {
+    case ' ': code = 0x29; return true;
+    case '\n': code = 0x5A; return true;
+    case '"': code = 0x1E; shift = true; return true;
+    case '!': code = 0x16; shift = true; return true;
+    case '(': code = 0x3E; shift = true; return true;
+    case ')': code = 0x46; shift = true; return true;
+    case ',': code = 0x41; return true;
+    case '.': code = 0x49; return true;
+    case '/': code = 0x4A; return true;
+    case ';': code = 0x4C; return true;
+    case '-': code = 0x4E; return true;
+  }
+  return false;
+}
+static bool key_name(const std::string& n, uint8_t& code, bool& ext) {
+  static const std::map<std::string, std::pair<uint8_t, bool>> k = {
+    {"enter",{0x5A,0}},{"space",{0x29,0}},{"esc",{0x76,0}},{"bs",{0x66,0}},{"tab",{0x0D,0}},
+    {"break",{0x7E,0}},{"ctrl",{0x14,0}},{"shift",{0x12,0}},{"graph",{0x11,0}},{"alpha",{0x58,0}},
+    {"f0",{0x01,0}},{"f1",{0x05,0}},{"f2",{0x06,0}},{"f3",{0x04,0}},{"f4",{0x0C,0}},{"f5",{0x03,0}},
+    {"f6",{0x0B,0}},{"f7",{0x83,0}},{"up",{0x75,1}},{"down",{0x72,1}},{"left",{0x6B,1}},{"right",{0x74,1}}};
+  auto it = k.find(n); if (it == k.end()) return false;
+  code = it->second.first; ext = it->second.second; return true;
+}
+// "text@frame": type text from that frame on; "\n" is Return; {ctrl+break}
+// style chords hold the keys together for 4 frames.
+static void schedule_text(int f, const std::string& t) {
+  for (size_t i = 0; i < t.size(); i++) {
+    if (t[i] == '{') {
+      size_t e = t.find('}', i); std::string chord = t.substr(i + 1, e - i - 1); i = e;
+      std::vector<PS2> keys; size_t p = 0;
+      while (p <= chord.size()) {
+        size_t q = chord.find('+', p); if (q == std::string::npos) q = chord.size();
+        uint8_t code; bool ext;
+        std::string n = chord.substr(p, q - p); bool sh;
+        if (key_name(n, code, ext)) keys.push_back({code, ext, true});
+        else if (n.size() == 1 && char_code(n[0], code, sh)) keys.push_back({code, false, true});
+        else fprintf(stderr, "unknown key %s\n", chord.substr(p, q - p).c_str());
+        p = q + 1;
+      }
+      for (size_t j = 0; j < keys.size(); j++) sched.push_back({f + (int)j, keys[j]});
+      for (auto& k : keys) sched.push_back({f + 6, {k.code, k.ext, false}});
+      f += 9;
+      continue;
+    }
+    char c = t[i];
+    if (c == '\\' && i + 1 < t.size() && t[i + 1] == 'n') { c = '\n'; i++; }
+    uint8_t code; bool shift;
+    if (!char_code(c, code, shift)) { fprintf(stderr, "cannot type '%c'\n", c); continue; }
+    if (shift) sched.push_back({f, {0x12, false, true}});
+    sched.push_back({f + 1, {code, false, true}});
+    sched.push_back({f + 4, {code, false, false}});
+    if (shift) sched.push_back({f + 5, {0x12, false, false}});
+    f += 7;
+  }
+}
+static void send_key(const PS2& k) {
+  ps2_toggle ^= 1;
+  top->ps2_key = (ps2_toggle << 10) | (k.press << 9) | (k.ext << 8) | k.code;
+}
+
+// ---------------------------------------------------------------- files
+static std::vector<uint8_t> read_file(const std::string& p) {
+  std::vector<uint8_t> d; FILE* f = fopen(p.c_str(), "rb");
+  if (!f) { fprintf(stderr, "cannot open %s\n", p.c_str()); exit(1); }
+  fseek(f, 0, SEEK_END); d.resize(ftell(f)); fseek(f, 0, SEEK_SET);
+  if (fread(d.data(), 1, d.size(), f) != d.size()) { fprintf(stderr, "short read %s\n", p.c_str()); exit(1); }
+  fclose(f); return d;
+}
+
+static void tick() {
+  top->clk_sys = 0; top->eval();
+  top->clk_sys = 1; top->eval();
+  cycles++;
+}
+
+// ---------------------------------------------------------------- SD (hps_io)
+static std::vector<uint8_t> vd_img[2];
+static int sd_state = 0, sd_cnt = 0, sd_addr = 0, sd_vd = 0;
+static uint32_t sd_lba_r = 0;
+static bool sd_is_wr = false;
+static uint64_t sd_reads = 0, sd_writes = 0;
+static void sd_step() {
+  top->sd_buff_wr = 0;
+  switch (sd_state) {
+    case 0:
+      for (int v = 0; v < 2; v++) {
+        if (((top->sd_rd >> v) & 1) || ((top->sd_wr >> v) & 1)) {
+          sd_vd = v; sd_is_wr = (top->sd_wr >> v) & 1;
+          sd_lba_r = v == 0 ? top->sd_lba0 : top->sd_lba1;
+          sd_cnt = 40; sd_state = 1;
+          if (sd_is_wr) sd_writes++; else sd_reads++;
+          break;
+        }
+      }
+      break;
+    case 1:
+      if (--sd_cnt == 0) { top->sd_ack = 1 << sd_vd; sd_addr = 0; sd_cnt = 0; sd_state = 2; }
+      break;
+    case 2: {
+      if (++sd_cnt < 4) {
+        if (sd_is_wr && sd_cnt == 1) top->sd_buff_addr = sd_addr;
+        break;
+      }
+      sd_cnt = 0;
+      std::vector<uint8_t>& img = vd_img[sd_vd];
+      size_t off = (size_t)sd_lba_r * 512 + sd_addr;
+      if (sd_is_wr) {
+        uint8_t b = sd_vd == 0 ? top->sd_buff_din0 : top->sd_buff_din1;
+        if (off < img.size()) img[off] = b;
+      } else {
+        top->sd_buff_addr = sd_addr;
+        top->sd_buff_dout = off < img.size() ? img[off] : 0;
+        top->sd_buff_wr = 1;
+      }
+      if (++sd_addr == 512) { sd_state = 3; sd_cnt = 8; }
+      break;
+    }
+    case 3:
+      if (--sd_cnt == 0) { top->sd_ack = 0; sd_state = 4; sd_cnt = 8; }
+      break;
+    case 4:
+      if (--sd_cnt == 0) sd_state = 0;
+      break;
+  }
+}
+static void mount(int vd, const std::vector<uint8_t>& d) {
+  vd_img[vd] = d;
+  top->img_size = d.size(); top->img_readonly = 0; top->img_mounted = 1 << vd;
+  for (int i = 0; i < 64; i++) tick();
+  top->img_mounted = 0;
+  for (int i = 0; i < 16; i++) tick();
+}
+
+// ---------------------------------------------------------------- WAV
+static std::vector<int16_t> wav;
+static void write_wav(const std::string& p, int rate) {
+  FILE* f = fopen(p.c_str(), "wb"); if (!f) return;
+  auto w32 = [&](uint32_t x) { fwrite(&x, 4, 1, f); };
+  auto w16 = [&](uint16_t x) { fwrite(&x, 2, 1, f); };
+  fwrite("RIFF", 1, 4, f); w32(36 + wav.size() * 2); fwrite("WAVEfmt ", 1, 8, f);
+  w32(16); w16(1); w16(1); w32(rate); w32(rate * 2); w16(2); w16(16);
+  fwrite("data", 1, 4, f); w32(wav.size() * 2); fwrite(wav.data(), 2, wav.size(), f); fclose(f);
+}
+
+// ---------------------------------------------------------------- text screen
+// TC-01: the TMS9129's name table in text mode (40 x 24, R#2 x 400h).
+#define VRAM(a) top->rootp->einstein_sim__DOT__tatung__DOT__vram__DOT__mem[(a)]
+static void print_text(int f) {
+  if (m256) { printf("frame %d: (text dump: TC-01 only)\n", f); return; }
+  auto& reg = top->rootp->einstein_sim__DOT__tatung__DOT__vdp18__DOT__cpu_io_b__DOT__ctrl_reg_q;
+  if (!(reg[1] & 0x10)) {   // M1: text mode. The MOS draws its text in Graphics II.
+    printf("frame %d: VDP not in text mode (R0 %02X R1 %02X): see the PNG\n", f, reg[0], reg[1]);
+    return;
+  }
+  int nt = (reg[2] & 0x0F) * 0x400;
+  printf("---- frame %d text (name table %04X; R0-7", f, nt);
+  for (int i = 0; i < 8; i++) printf(" %02X", top->rootp->einstein_sim__DOT__tatung__DOT__vdp18__DOT__cpu_io_b__DOT__ctrl_reg_q[i]);
+  printf(")\n");
+  for (int y = 0; y < 24; y++) {
+    char line[41];
+    for (int x = 0; x < 40; x++) { uint8_t c = VRAM(nt + y * 40 + x) & 0x7F; line[x] = (c >= 32 && c < 127) ? c : ' '; }
+    line[40] = 0;
+    int n = 40; while (n > 0 && line[n - 1] == ' ') line[--n] = 0;
+    printf("|%s\n", line);
+  }
+}
+
+static void usage() {
+  printf("Veinstein_sim [options]\n"
+         "  --256            Einstein 256 (default TC-01)\n"
+         "  --ntsc           60 Hz (TC-01 VDP; 256 DIP 1)\n"
+         "  --border         TC-01 border on\n"
+         "  --diag           diagnostic ROM\n"
+         "  --lang N         256 language DIP (0-3)\n"
+         "  --rom FILE       Load ROM (the MOS of the model)\n"
+         "  --disk FILE      drive 0   --disk1 FILE  drive 1\n"
+         "  --type TEXT@F    type TEXT from frame F (\\n = Return, {ctrl+break} chords)\n"
+         "  --frames N       run N frames (default 300)\n"
+         "  --shots A,B,..   PNG of these frames   --every N  every Nth frame\n"
+         "  --text F         print the TC-01 text screen at frame F (repeatable)\n"
+         "  --text-end       print it at the end\n"
+         "  --wav FILE       audio, 48 kHz mono\n"
+         "  --psg-log        log PSG register writes\n"
+         "  --io-log         log I/O writes (not the VDP) and FDC/drive reads\n"
+         "  --ram-dump FILE  the 64 KB of RAM at the end\n"
+         "  --outdir DIR     PNGs (default out)\n");
+}
+
+int main(int argc, char** argv) {
+  Verilated::commandArgs(argc, argv);
+  std::vector<std::pair<int, std::string>> typed;
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    auto next = [&]() { if (i + 1 >= argc) { usage(); exit(1); } return std::string(argv[++i]); };
+    if (a == "--256") m256 = true;
+    else if (a == "--ntsc") ntsc = true;
+    else if (a == "--border") border = true;
+    else if (a == "--diag") diag = true;
+    else if (a == "--lang") language = atoi(next().c_str());
+    else if (a == "--rom") rom_path = next();
+    else if (a == "--disk") disk_path[0] = next();
+    else if (a == "--disk1") disk_path[1] = next();
+    else if (a == "--type") { std::string t = next(); size_t at = t.rfind('@');
+      typed.push_back({at == std::string::npos ? 100 : atoi(t.c_str() + at + 1), t.substr(0, at)}); }
+    else if (a == "--frames") run_frames = atoi(next().c_str());
+    else if (a == "--shots") { std::string s = next(); size_t p = 0;
+      while (p < s.size()) { shots.insert(atoi(s.c_str() + p)); p = s.find(',', p); if (p == std::string::npos) break; p++; } }
+    else if (a == "--every") every = atoi(next().c_str());
+    else if (a == "--text") text_frames.insert(atoi(next().c_str()));
+    else if (a == "--text-end") text_end = true;
+    else if (a == "--wav") wav_path = next();
+    else if (a == "--psg-log") psg_log = true;
+    else if (a == "--io-log") io_log = true;
+    else if (a == "--ram-dump") ram_dump = next();
+    else if (a == "--outdir") outdir = next();
+    else if (a == "--help" || a == "-h") { usage(); return 0; }
+    else if (a[0] == '+') ;
+    else { fprintf(stderr, "unknown option %s\n", a.c_str()); usage(); return 1; }
+  }
+  if (system(("mkdir -p '" + outdir + "'").c_str())) {}
+  clk_hz = m256 ? 21477270.0 : 21375000.0;
+
+  top = new Veinstein_sim;
+  top->m256 = m256; top->pal = !ntsc; top->border = border; top->diagnostic = diag;
+  top->language = language;
+  top->reset = 1;
+  for (int i = 0; i < 200; i++) tick();
+
+  if (!rom_path.empty()) {
+    auto d = read_file(rom_path);
+    for (size_t a = 0; a < d.size() && a < 0x4000; a++) {
+      top->rom_wr = 1; top->rom_waddr = a; top->rom_wdata = d[a]; tick();
+    }
+    top->rom_wr = 0; top->rom_8k = d.size() <= 0x2000;
+    printf("ROM %s: %zu bytes%s\n", rom_path.c_str(), d.size(), d.size() <= 0x2000 ? " (8K, mirrored)" : "");
+  }
+  for (int d = 0; d < 2; d++) if (!disk_path[d].empty()) mount(d, read_file(disk_path[d]));
+  for (auto& t : typed) schedule_text(t.first, t.second);
+  std::sort(sched.begin(), sched.end(), [](const Sched& a, const Sched& b) { return a.frame < b.frame; });
+  size_t sched_i = 0;
+
+  for (int i = 0; i < 200; i++) tick();
+  top->reset = 0;
+
+  const double wav_rate = 48000.0;
+  double wav_acc = 0; const double wav_step = wav_rate / clk_hz;
+  uint8_t psg_addr = 0;
+  bool prev_psg_wr = false;
+  uint64_t ps2_wait = 0;
+
+  while (frame < run_frames) {
+    tick();
+    sd_step();
+
+    // keys scheduled for this frame, a few ms apart
+    if (sched_i < sched.size() && sched[sched_i].frame <= frame && cycles >= ps2_wait) {
+      send_key(sched[sched_i].ev); sched_i++; ps2_wait = cycles + (uint64_t)(clk_hz / 200);
+    }
+
+    if (!wav_path.empty()) {
+      wav_acc += wav_step;
+      if (wav_acc >= 1.0) { wav_acc -= 1.0; wav.push_back((int16_t)((int)top->sound * 32 - 16384)); }
+    }
+
+    if (psg_log) {
+      // PSG: bdir = port 02h/03h write; bc1 = A0 low (address latch)
+      auto* r = top->rootp;
+      bool wr = !r->einstein_sim__DOT__tatung__DOT__PSG_n && !r->einstein_sim__DOT__tatung__DOT__wr_n;
+      if (wr && !prev_psg_wr) {
+        uint8_t d = r->einstein_sim__DOT__tatung__DOT__cpu_dout;
+        if (!(r->einstein_sim__DOT__tatung__DOT__cpu_addr & 1)) psg_addr = d;
+        else printf("psg f%d c%llu R%d=%02X\n", frame, (unsigned long long)cycles, psg_addr & 15, d);
+      }
+      prev_psg_wr = wr;
+    }
+
+    if (io_log) {
+      auto* r = top->rootp;
+      static bool prev_io = false;
+      uint16_t a = r->einstein_sim__DOT__tatung__DOT__cpu_addr;
+      bool io = !r->einstein_sim__DOT__tatung__DOT__iorq_n && r->einstein_sim__DOT__tatung__DOT__m1_n &&
+                (!r->einstein_sim__DOT__tatung__DOT__wr_n || !r->einstein_sim__DOT__tatung__DOT__rd_n);
+      if (io && !prev_io && (a & 0xF8) != 0x08) {
+        bool w = !r->einstein_sim__DOT__tatung__DOT__wr_n;
+        if (w) printf("io f%d W %02X=%02X pc~%04X\n", frame, a & 0xFF, r->einstein_sim__DOT__tatung__DOT__cpu_dout, 0);
+        else if ((a & 0xF8) == 0x18 && (a & 3) != 3) printf("io f%d R %02X\n", frame, a & 0xFF);
+      }
+      prev_io = io;
+    }
+
+    // video
+    bool hb = top->hb, vb = top->vb, vs = top->vs;
+    if (top->ce_pix && !hb && !vb) {
+      if (vx < FB_W && vy < FB_H) { uint8_t* p = &fb[(vy * FB_W + vx) * 3]; p[0] = top->r; p[1] = top->g; p[2] = top->b; }
+      vx++; line_px = true;
+    }
+    if (hb && !prev_hb) {
+      if (line_px) { widths[vx]++; max_w = std::max(max_w, vx); vy++; }
+      vx = 0; line_px = false;
+    }
+    prev_hb = hb;
+    if (vs && !prev_vs) {
+      int h = vy, w = max_w;
+      last_frame_len = cycles - frame_start; frame_start = cycles;
+      bool shot = shots.count(frame) || (every && frame % every == 0 && frame);
+      if (shot && w && h) {
+        char name[64]; snprintf(name, sizeof name, "/frame_%05d.png", frame);
+        write_png(outdir + name, std::min(w, FB_W), std::min(h, FB_H), fb, FB_W);
+        printf("frame %d: %dx%d, %.3f Hz -> %s%s\n", frame, w, h, clk_hz / last_frame_len, outdir.c_str(), name);
+      }
+      if (text_frames.count(frame)) print_text(frame);
+      std::fill(fb.begin(), fb.end(), 0);
+      widths.clear(); max_w = 0; vy = 0; vx = 0;
+      frame++;
+    }
+    prev_vs = vs;
+  }
+  if (text_end) print_text(frame);
+  if (!ram_dump.empty()) {
+    FILE* f = fopen(ram_dump.c_str(), "wb");
+    for (int a = 0; a < 65536; a++) { uint8_t b = top->rootp->einstein_sim__DOT__tatung__DOT__ram__DOT__mem[a]; fwrite(&b, 1, 1, f); }
+    fclose(f);
+  }
+  printf("done: %d frames, %llu cycles, SD %llu reads %llu writes, last frame %.3f Hz\n", frame,
+         (unsigned long long)cycles, (unsigned long long)sd_reads, (unsigned long long)sd_writes,
+         last_frame_len ? clk_hz / last_frame_len : 0.0);
+  if (!wav_path.empty()) write_wav(wav_path, (int)wav_rate);
+  top->final(); delete top;
+  return 0;
+}
