@@ -272,6 +272,7 @@ ENTITY VDP IS
         PRAMOE_N            : OUT   STD_LOGIC;
         PRAMWE_N            : OUT   STD_LOGIC;
         PRAMADR             : OUT   STD_LOGIC_VECTOR( 16 DOWNTO 0 );
+        PRAMEXP             : OUT   STD_LOGIC;      -- Geneve9640_MiSTer: access to the 64 KiB expansion RAM (R#45 MXC/MXS/MXD)
         PRAMDBI             : IN    STD_LOGIC_VECTOR( 15 DOWNTO 0 );
         PRAMDBO             : OUT   STD_LOGIC_VECTOR(  7 DOWNTO 0 );
 
@@ -504,6 +505,8 @@ ARCHITECTURE RTL OF VDP IS
 
             CUR_VDP_COMMAND     : OUT   STD_LOGIC_VECTOR(  7 DOWNTO 4 );
 
+            PVRAMACCESSEXP      : OUT   STD_LOGIC;
+            PMXC                : OUT   STD_LOGIC;
             REG_R25_CMD         : IN    STD_LOGIC
         );
     END COMPONENT;
@@ -713,6 +716,7 @@ ARCHITECTURE RTL OF VDP IS
             VDPVRAMACCESSADDRTMP        : OUT   STD_LOGIC_VECTOR( 16 DOWNTO 0 );
             VDPVRAMADDRSETREQ           : OUT   STD_LOGIC;
             VDPVRAMADDRSETACK           : IN    STD_LOGIC;
+            VDPVRAMADDRSETFULL          : OUT   STD_LOGIC;
             VDPVRAMWRREQ                : OUT   STD_LOGIC;
             VDPVRAMWRACK                : IN    STD_LOGIC;
             VDPVRAMRDDATA               : IN    STD_LOGIC_VECTOR(  7 DOWNTO 0 );
@@ -844,6 +848,7 @@ ARCHITECTURE RTL OF VDP IS
     SIGNAL VDPVRAMACCESSADDRTMP         : STD_LOGIC_VECTOR( 16 DOWNTO 0 );
     SIGNAL VDPVRAMADDRSETREQ            : STD_LOGIC;
     SIGNAL VDPVRAMADDRSETACK            : STD_LOGIC;
+    SIGNAL VDPVRAMADDRSETFULL           : STD_LOGIC;
     SIGNAL VDPVRAMWRREQ                 : STD_LOGIC;
     SIGNAL VDPVRAMWRACK                 : STD_LOGIC;
     SIGNAL VDPVRAMRDDATA                : STD_LOGIC_VECTOR(  7 DOWNTO 0 );
@@ -954,6 +959,9 @@ ARCHITECTURE RTL OF VDP IS
     SIGNAL VDPCMDVRAMWRREQ              : STD_LOGIC;
     SIGNAL VDPCMDVRAMRDREQ              : STD_LOGIC;
     SIGNAL VDPCMDVRAMACCESSADDR         : STD_LOGIC_VECTOR( 16 DOWNTO 0 );
+    SIGNAL VDPCMDVRAMACCESSEXP          : STD_LOGIC;
+    SIGNAL VDPCMDMXC                    : STD_LOGIC;
+    SIGNAL IRAMEXP                      : STD_LOGIC;
     SIGNAL VDPCMDVRAMWRDATA             : STD_LOGIC_VECTOR(  7 DOWNTO 0 );
 
     SIGNAL VDP_COMMAND_DRIVE            : STD_LOGIC;
@@ -1002,6 +1010,7 @@ ARCHITECTURE RTL OF VDP IS
 BEGIN
 
     PRAMADR     <=  IRAMADR;
+    PRAMEXP     <=  IRAMEXP;
     XRAMSEL     <=  IRAMADR(16);
     PRAMDAT     <=  PRAMDBI(  7 DOWNTO 0 )  WHEN( XRAMSEL = '0' )ELSE
                     PRAMDBI( 15 DOWNTO 8 );
@@ -1300,6 +1309,7 @@ BEGIN
         IF (RESET = '1') THEN
 
             IRAMADR <= (OTHERS => '1');
+            IRAMEXP <= '0';
             PRAMDBO <= (OTHERS => 'Z');
             PRAMOE_N <= '1';
             PRAMWE_N <= '1';
@@ -1388,6 +1398,7 @@ BEGIN
                 ELSE
                     IRAMADR <= VDPVRAMACCESSADDR;
                 END IF;
+                IRAMEXP <= VDPCMDMXC;
                 IF( (VDPMODETEXT1 = '1') OR (VDPMODEMULTI = '1') OR
                     (VDPMODEGRAPHIC1 = '1') OR (VDPMODEGRAPHIC2 = '1') ) THEN
                     VDPVRAMACCESSADDR(13 DOWNTO 0) <= VDPVRAMACCESSADDR(13 DOWNTO 0) + 1;
@@ -1401,7 +1412,11 @@ BEGIN
             ELSIF( VRAMACCESSSWITCH = VRAM_ACCESS_CPUR ) THEN
                 -- VRAM READ BY CPU
                 IF( VDPVRAMADDRSETREQ /= VDPVRAMADDRSETACK ) THEN
-                    VDPVRAMACCESSADDRV := VDPVRAMACCESSADDRTMP;
+                    IF( VDPVRAMADDRSETFULL = '1' )THEN
+                        VDPVRAMACCESSADDRV := VDPVRAMACCESSADDRTMP;
+                    ELSE
+                        VDPVRAMACCESSADDRV := VDPVRAMACCESSADDRTMP(16 DOWNTO 14) & VDPVRAMACCESSADDR(13 DOWNTO 0);
+                    END IF;
                     -- CLEAR VRAM ADDRESS SET REQUEST SIGNAL
                     VDPVRAMADDRSETACK <= NOT VDPVRAMADDRSETACK;
                 ELSE
@@ -1415,6 +1430,7 @@ BEGIN
                 ELSE
                     IRAMADR <= VDPVRAMACCESSADDRV;
                 END IF;
+                IRAMEXP <= VDPCMDMXC;
                 IF( (VDPMODETEXT1 = '1') OR (VDPMODEMULTI = '1') OR
                     (VDPMODEGRAPHIC1 = '1') OR (VDPMODEGRAPHIC2 = '1') )THEN
                     VDPVRAMACCESSADDR(13 DOWNTO 0) <= VDPVRAMACCESSADDRV(13 DOWNTO 0) + 1;
@@ -1436,6 +1452,7 @@ BEGIN
                 ELSE
                     IRAMADR <= VDPCMDVRAMACCESSADDR;
                 END IF;
+                IRAMEXP <= VDPCMDVRAMACCESSEXP;
                 PRAMDBO <= VDPCMDVRAMWRDATA;
                 PRAMOE_N <= '1';
                 PRAMWE_N <= '0';
@@ -1449,6 +1466,7 @@ BEGIN
                 ELSE
                     IRAMADR <= VDPCMDVRAMACCESSADDR;
                 END IF;
+                IRAMEXP <= VDPCMDVRAMACCESSEXP;
                 PRAMDBO <= (OTHERS => '1');
                 PRAMOE_N <= '0';
                 PRAMWE_N <= '1';
@@ -1456,11 +1474,13 @@ BEGIN
             ELSIF( VRAMACCESSSWITCH = VRAM_ACCESS_SPRT )THEN
                 -- VRAM READ BY SPRITE MODULE
                 IRAMADR <= PRAMADRSPRITE;
+                IRAMEXP <= '0';
                 PRAMOE_N <= '0';
                 PRAMWE_N <= '1';
                 PRAMDBO <= (OTHERS => '1');
             ELSE
                 -- VRAM_ACCESS_DRAW
+                IRAMEXP <= '0';
                 -- VRAM READ FOR SCREEN IMAGE BUILDING
                 CASE DOTSTATE IS
                     WHEN "10" =>
@@ -1488,7 +1508,11 @@ BEGIN
                 END CASE;
 
                 IF( (DOTSTATE = "11") AND (VDPVRAMADDRSETREQ /= VDPVRAMADDRSETACK) )THEN
-                    VDPVRAMACCESSADDR <= VDPVRAMACCESSADDRTMP;
+                    IF( VDPVRAMADDRSETFULL = '1' )THEN
+                        VDPVRAMACCESSADDR <= VDPVRAMACCESSADDRTMP;
+                    ELSE
+                        VDPVRAMACCESSADDR(16 DOWNTO 14) <= VDPVRAMACCESSADDRTMP(16 DOWNTO 14);
+                    END IF;
                     VDPVRAMADDRSETACK <= NOT VDPVRAMADDRSETACK;
                 END IF;
             END IF;
@@ -1700,6 +1724,7 @@ BEGIN
         VDPVRAMACCESSADDRTMP        => VDPVRAMACCESSADDRTMP         ,
         VDPVRAMADDRSETREQ           => VDPVRAMADDRSETREQ            ,
         VDPVRAMADDRSETACK           => VDPVRAMADDRSETACK            ,
+        VDPVRAMADDRSETFULL          => VDPVRAMADDRSETFULL           ,
         VDPVRAMWRREQ                => VDPVRAMWRREQ                 ,
         VDPVRAMWRACK                => VDPVRAMWRACK                 ,
         VDPVRAMRDDATA               => VDPVRAMRDDATA                ,
@@ -1803,6 +1828,8 @@ BEGIN
         PTR                 => VDPCMDTR             ,
         PSXTMP              => VDPCMDSXTMP          ,
         CUR_VDP_COMMAND     => CUR_VDP_COMMAND      ,
+        PVRAMACCESSEXP      => VDPCMDVRAMACCESSEXP  ,
+        PMXC                => VDPCMDMXC            ,
         REG_R25_CMD         => REG_R25_CMD
     );
 

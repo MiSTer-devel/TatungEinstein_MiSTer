@@ -20,6 +20,8 @@ static std::string outdir = "out", wav_path, rom_path, disk_path[2], ram_dump;
 static bool m256 = false, ntsc = false, border = false, diag = false;
 static int language = 0, run_frames = 300, every = 0;
 static std::set<int> shots, text_frames;
+static bool kb_pc = false;
+static uint8_t last_din = 0;
 static bool text_end = false, psg_log = false, io_log = false, probe = false;
 
 // ---------------------------------------------------------------- PNG
@@ -164,7 +166,7 @@ static void sd_step() {
       for (int v = 0; v < 2; v++) {
         if (((top->sd_rd >> v) & 1) || ((top->sd_wr >> v) & 1)) {
           sd_vd = v; sd_is_wr = (top->sd_wr >> v) & 1;
-          sd_lba_r = v == 0 ? top->sd_lba0 : top->sd_lba1;
+          sd_lba_r = top->sd_lba[v];
           sd_cnt = 40; sd_state = 1;
           if (sd_is_wr) sd_writes++; else sd_reads++;
           break;
@@ -183,7 +185,7 @@ static void sd_step() {
       std::vector<uint8_t>& img = vd_img[sd_vd];
       size_t off = (size_t)sd_lba_r * 512 + sd_addr;
       if (sd_is_wr) {
-        uint8_t b = sd_vd == 0 ? top->sd_buff_din0 : top->sd_buff_din1;
+        uint8_t b = (top->sd_buff_din >> (8 * sd_vd)) & 0xFF;
         if (off < img.size()) img[off] = b;
       } else {
         top->sd_buff_addr = sd_addr;
@@ -249,6 +251,7 @@ static void usage() {
          "  --ntsc           60 Hz (TC-01 VDP; 256 DIP 1)\n"
          "  --border         TC-01 border on\n"
          "  --diag           diagnostic ROM\n"
+         "  --pc-keys        PC keyboard layout (symbolic)\n"
          "  --lang N         256 language DIP (0-3)\n"
          "  --rom FILE       Load ROM (the MOS of the model)\n"
          "  --disk FILE      drive 0   --disk1 FILE  drive 1\n"
@@ -290,6 +293,7 @@ int main(int argc, char** argv) {
     else if (a == "--psg-log") psg_log = true;
     else if (a == "--io-log") io_log = true;
     else if (a == "--probe") probe = true;
+    else if (a == "--pc-keys") kb_pc = true;
     else if (a == "--ram-dump") ram_dump = next();
     else if (a == "--outdir") outdir = next();
     else if (a == "--help" || a == "-h") { usage(); return 0; }
@@ -300,7 +304,7 @@ int main(int argc, char** argv) {
   clk_hz = m256 ? 21477270.0 : 21375000.0;
 
   top = new Veinstein_sim;
-  top->m256 = m256; top->pal = !ntsc; top->border = border; top->diagnostic = diag;
+  top->m256 = m256; top->pal = !ntsc; top->border = border; top->diagnostic = diag; top->kb_pc = kb_pc;
   top->language = language;
   top->reset = 1;
   for (int i = 0; i < 200; i++) tick();
@@ -379,8 +383,15 @@ int main(int argc, char** argv) {
       if (io && !prev_io && (a & 0xF8) != 0x08) {
         bool w = !r->einstein_sim__DOT__tatung__DOT__wr_n;
         if (w) printf("io f%d W %02X=%02X pc~%04X\n", frame, a & 0xFF, r->einstein_sim__DOT__tatung__DOT__cpu_dout, 0);
-        else if ((a & 0xF8) == 0x18 && (a & 3) != 3) printf("io f%d R %02X\n", frame, a & 0xFF);
       }
+      // reads: the value at the end of the access, except the FDC data port
+      static uint16_t ra = 0; static bool prd = false;
+      bool rd = io && !r->einstein_sim__DOT__tatung__DOT__rd_n;
+      if (rd) ra = a;
+      if (!rd && prd && (ra & 0xF8) != 0x08 && (ra & 0xFF) != 0x1B)
+        printf("io f%d R %02X=%02X\n", frame, ra & 0xFF, last_din);
+      if (rd) last_din = r->einstein_sim__DOT__tatung__DOT__cpu_din;
+      prd = rd;
       prev_io = io;
     }
 

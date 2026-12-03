@@ -6,12 +6,12 @@
 //   1Ah   sector
 //   1Bh   data
 //
-// Two drives (0: and 1:, the TC-01's built-in drive and the second drive on
-// its expansion connector), one WD1793 replica each: the CPU talks to the
-// selected one, as the real machine's single WD1770 talks to the selected
-// drive. With drive 1 selected (bit 1 set) the CPU sees drive 1's replica;
-// otherwise drive 0's (also with no drive selected, so the controller always
-// answers). Drives 2 and 3 (bits 2, 3) are not fitted.
+// Four drives (0: and 1: internal, 2: and 3: external, service manual 3.10),
+// one WD1793 replica each: the CPU talks to the selected one, as the real
+// machine's single WD1770 talks to the selected drive. The selects are one
+// hot; the highest set bit wins, and with none set the CPU sees drive 0's
+// replica, so the controller always answers. Each replica keeps its own
+// track register (the real WD1770's is shared; the DOS seeks per drive).
 //
 // The "ready" input is the image being mounted, whatever is selected: the
 // WD1770 has no READY pin, and the BIOS has always worked with this.
@@ -29,38 +29,36 @@ module einstein_fdc (
     input   [7:0] din,
     output  [7:0] dout,
     input         force_ready,    // diagnostic ROM: drive 0 always ready
-    // one set per drive: [0] = drive 0, [1] = drive 1 (hps_io VD 0 and 1)
-    input   [1:0] img_mounted,
+    // one set per drive, drive n at bit n (hps_io VD 0-3)
+    input   [3:0] img_mounted,
     input         img_readonly,
     input  [63:0] img_size,
-    output [31:0] sd_lba0,
-    output [31:0] sd_lba1,
-    output  [1:0] sd_rd,
-    output  [1:0] sd_wr,
-    input   [1:0] sd_ack,
+    output [127:0] sd_lba,        // drive n: [32n+31:32n]
+    output  [3:0] sd_rd,
+    output  [3:0] sd_wr,
+    input   [3:0] sd_ack,
     input   [8:0] sd_buff_addr,
     input   [7:0] sd_buff_dout,
-    output  [7:0] sd_buff_din0,
-    output  [7:0] sd_buff_din1,
+    output [31:0] sd_buff_din,    // drive n: [8n+7:8n]
     input         sd_buff_wr,
     output        busy            // a replica is executing a command
 );
 
 reg  [4:0] drsel = 5'd0;
-reg  [1:0] fdd_ready = 2'b00;
-reg  [1:0] wp = 2'b00;
-wire [7:0] fdc_dout[2];
-wire [1:0] fdc_busy;
+reg  [3:0] fdd_ready = 4'b0000;
+reg  [3:0] wp = 4'b0000;
+wire [7:0] fdc_dout[4];
+wire [3:0] fdc_busy;
 
-wire drv = drsel[1];
+wire [1:0] drv = drsel[3] ? 2'd3 : drsel[2] ? 2'd2 : drsel[1] ? 2'd1 : 2'd0;
 assign dout = fdc_dout[drv];
 assign busy = |fdc_busy;
 
 always @(posedge clk) begin
-    reg [1:0] old_mounted;
+    reg [3:0] old_mounted;
 
     old_mounted <= img_mounted;
-    for (int i = 0; i < 2; i++) begin
+    for (int i = 0; i < 4; i++) begin
         if (~old_mounted[i] & img_mounted[i]) begin
             fdd_ready[i] <= |img_size;
             wp[i]        <= img_readonly;
@@ -71,16 +69,9 @@ always @(posedge clk) begin
     else if (drsel_wr) drsel <= din[4:0];
 end
 
-wire [31:0] lba[2];
-wire  [7:0] bdin[2];
-assign sd_lba0 = lba[0];
-assign sd_lba1 = lba[1];
-assign sd_buff_din0 = bdin[0];
-assign sd_buff_din1 = bdin[1];
-
 genvar d;
 generate
-    for (d = 0; d < 2; d = d + 1) begin : drive
+    for (d = 0; d < 4; d = d + 1) begin : drive
         wd1793 #(.RWMODE(1), .EDSK(1)) fdc
         (
             .clk_sys(clk),
@@ -103,13 +94,13 @@ generate
             .prepare(),
             .img_mounted(img_mounted[d]),
             .img_size(img_size[19:0]),
-            .sd_lba(lba[d]),
+            .sd_lba(sd_lba[32*d +: 32]),
             .sd_rd(sd_rd[d]),
             .sd_wr(sd_wr[d]),
             .sd_ack(sd_ack[d]),
             .sd_buff_addr(sd_buff_addr),
             .sd_buff_dout(sd_buff_dout),
-            .sd_buff_din(bdin[d]),
+            .sd_buff_din(sd_buff_din[8*d +: 8]),
             .sd_buff_wr(sd_buff_wr),
             .input_active(1'b0),
             .input_addr(20'd0),

@@ -12,27 +12,46 @@ Menu
 
 | Page | Option | Notes |
 |---|---|---|
-| (top) | Pri. disk 0, Disk 1 | Two drives; drive 1 is the second internal drive. |
+| (top) | Pri. disk 0, Disk 1, Disk 2, Disk 3 | Four drives: 0 and 1 internal, 2 and 3 external. |
 | (top) | Load ROM | Replaces the MOS ROM (8 or 16 KB) until the core is reloaded. Name it `boot0.rom` (or `boot.rom`) in `games/TatungEinstein` to load it at start-up. |
 | Machine | Model | TC-01 or Einstein 256. |
 | Machine | Language | 256 only: the DIP switches the MOS reads (English, ASCII, German, Spanish). |
 | Video | Video standard | PAL (50 Hz, the UK machines) or NTSC (60 Hz). On the 256 it is also the DIP switch the MOS reads. |
 | Video | Border | TC-01 only: show the overscan border. |
 | Video | Aspect ratio, Scale, Scandoubler Fx | Standard MiSTer video options. HQ2x is TC-01 only. |
+| Input | Keyboard layout | Einstein or PC, see Keys. |
 | Input | Joystick, Swap Alt/Win keys | |
 | Advanced | Diagnostic ROM | TC-01 only. |
+| Advanced | Load ROM 2 (I024) | TC-01 only: a ROM for the second socket at 4000h (8 or 16 KB), instead of the diagnostic ROM. `boot1.rom` loads at start-up. |
 
 Changes to the model, the DIP switches and the diagnostic ROM are applied at the next reset ("Apply and reset"); the menu shows "Changes pending" until then.
 
 Keys
 ----
 
+Two layouts, chosen on the Input page:
+
+- **Einstein**: each PC key presses the Einstein key in the same place, and Shift gives what the Einstein prints above it (Shift+2 is `"`, the key right of P is `[ {`, shown as ← ¼). Use it with the Einstein's key chart, or for games.
+- **PC**: each PC key types what is printed on it (Shift+2 is `@`, `=` is `=`, `'` is `'`). The core presses the Einstein key that has that character and sets or clears SHIFT for it. Every ASCII character is on its usual PC key.
+
+In both:
+
 | Einstein | PC |
 |---|---|
 | BREAK | Tab or Scroll Lock |
 | GRAPH | Alt |
+| CTRL | Ctrl |
 | ALPHA LOCK | Caps Lock (the Caps Lock LED shows it) |
-| F0 to F7 | F9, F1 to F7 |
+| ESC | Esc |
+| DEL, INS | Backspace or Delete, Insert |
+| Cursor keys | Arrow keys |
+| F0 to F7 | F9 or F10, F1 to F7 |
+| ½ ‖ key | F8 |
+| ↑ ÷ key | = (Einstein layout) or keypad + |
+
+The Einstein's font shows some ASCII characters as other symbols: `[` ←, `]` →, `{` ¼, `}` ¾, `\` ½, `|` ‖, `` ` `` £, `^` ↑, `~` ÷.
+
+The 256's joysticks are read at ports 30h and 32h and through its pseudo ADC at 38h; the TC-01's analogue joystick ports read the MiSTer analogue sticks.
 
 Changes in this version
 -----------------------
@@ -46,16 +65,23 @@ The sound and picture faults reported on the forum and in issues #3, #5 and #7 c
 - The alpha lock latch is on port 22h, and the 256's ALPHA key and DIP switches are readable.
 - The V9938 output is no longer scan-doubled twice, and it's sampled at its real dot clock (512-dot modes lost pixels).
 - The TC-01 runs at 50 Hz PAL by default, as the UK machines with the TMS9129 did (it was 60 Hz NTSC).
-- The drive select register works, with two drives.
+- The drive select register works, with four drives.
+- The CTC: writes on the right clock edge, a ZC/TO pulse on every count, RETI ends the service, and the interrupt line is a level (Lazy Jones's music).
+- The serial port (8251) is connected to the MiSTer UART, its baud rate set by CTC channels 0 and 1 as on the board.
+- The TC-01's PIO (printer and user port) answers as the chip does; nothing is attached to it.
+- The 256's joystick ports (30h, 32h) and pseudo ADC (38h), and its 192 KB of video RAM (the V9938's expansion RAM), with the R#14 fix from the Geneve 9640 core's V9938.
+- Two keyboard layouts; Esc is ESC (it was SPACE), and Insert, Delete and F10 are mapped.
+- Load ROM 2 for the second ROM socket.
 - The `sys` framework is updated to the current Template_MiSTer.
 
 Not implemented
 ---------------
 
-- Serial port (8251, port 10h).
-- PIO / printer port and user port (Z80 PIO, port 30h); the 256's second joystick and its cassette input.
-- Tatung Pipe expansion bus, 80-column card, drives 2 and 3.
-- The diagnostic ROM fails at the floppy disc controller test.
+- A printer: the PIO has nothing attached, so printing goes nowhere (BUSY reads not busy).
+- The 256's cassette input and mouse (port 26h bits 7 and 6).
+- Tatung Pipe expansion bus and the 80-column card.
+- The floppy controller is four WD1793 replicas, one per drive, so each drive keeps its own track register; the real WD1770 has one.
+- HQ2x on the 256.
 
 Building and testing
 --------------------

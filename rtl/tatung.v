@@ -12,7 +12,7 @@
 //   10-11 8251 (not fitted)      18-1B FDC      20 KB int mask / status
 //   21 ADC int mask   22 Alpha lock toggle      23 drive select
 //   24 ROM toggle     25 fire int mask          26 256 system status
-//   28-2B CTC         30-33 PIO (not fitted)    38 ADC
+//   28-2B CTC         30-33 PIO (256: joysticks) 38 ADC (256: pseudo ADC)
 //   80 (256) VDP int mask, bit 1 printer strobe
 
 module tatung(
@@ -41,26 +41,34 @@ module tatung(
   input kb_alpha,         // Alpha Lock key held
 
   // floppies: [0] drive 0, [1] drive 1
-  input  [1:0] img_mounted,
+  input  [3:0] img_mounted,   // drives 0-3 (hps_io VD 0-3)
   input        img_readonly,
   input [63:0] img_size,
-  output [31:0] sd_lba0,
-  output [31:0] sd_lba1,
-  output  [1:0] sd_rd,
-  output  [1:0] sd_wr,
-  input   [1:0] sd_ack,
+  output [127:0] sd_lba,      // drive n: [32n+31:32n]
+  output  [3:0] sd_rd,
+  output  [3:0] sd_wr,
+  input   [3:0] sd_ack,
   input   [8:0] sd_buff_addr,
   input   [7:0] sd_dout,
-  output  [7:0] sd_din0,
-  output  [7:0] sd_din1,
+  output [31:0] sd_din,       // drive n: [8n+7:8n]
   input         sd_dout_strobe,
   output        fdc_busy,
+  // serial port (8251 I060), MiSTer UART; the modem lines are the HPS
+  // UART's pins, active low like the 8251's
+  output        uart_txd,
+  input         uart_rxd,
+  output        uart_rts_n,
+  output        uart_dtr_n,
+  input         uart_dsr_n,
 
   // OSD Load ROM: the MOS of the model being written (m256 = 0 TC-01, 1 256)
   input        rom_wr,
   input [13:0] rom_waddr,
   input  [7:0] rom_wdata,
   input        rom_8k,      // the loaded MOS is 8 KB: mirror it at 2000h
+  input        rom2_wr,     // Load ROM 2: socket I024 (4000h-7FFFh), same address/data
+  input        rom2_8k,
+  input        rom2_fitted, // something was loaded into I024 (else: diagnostic only)
 
   input [31:0] joystick_0,
   input [31:0] joystick_1,
@@ -101,7 +109,10 @@ wire [7:0] cpu_din =
   ~I054c ? int_vect :
   ~KB_MSK_n & ~rd_n ? { kb_shift, kb_ctrl, kb_graph, 3'b100, ~joystick_1[4], ~joystick_0[4] } : // todo: add I036 (printer/fire)
   ~FDC_n & ~rd_n ? fdc_dout :
-  ~ADC_n & ~rd_n ? adc_dout :
+  ~ADC_n & ~rd_n ? (m256 ? padc_dout : adc_dout) :
+  ~PIO & ~rd_n & m256 & ~cpu_addr[0] ? (cpu_addr[1] ? joy_port_b : joy_port_a) :
+  ~PIO & ~rd_n & ~m256 ? pio_dout :
+  ~PCI & ~rd_n ? usart_dout :
   ~MB_n & ~rd_n & m256 ? { 2'b01, DIPS, ~I025a, kb_alpha } : // system status
   ctc_doe ? ctc_dout :
   rom_a ? rom_a_dout :
@@ -189,7 +200,7 @@ end
 reg adc_int_n = 1;
 reg adc_int_mask = 1;
 always @(posedge clk_sys) begin
-  adc_int_n <= (adc_intr_n | adc_int_mask) | ~ctc_ieo;
+  adc_int_n <= ((m256 ? padc_intr_n : adc_intr_n) | adc_int_mask) | ~ctc_ieo;
   if (reset) begin
     adc_int_mask <= 1'b1;
     adc_int_n <= 1'b1;
@@ -305,7 +316,7 @@ wire [7:0] rom_a_dout = m256 ? rom256 : rom01;
 wire [7:0] rom_b_dout;
 
 wire rom_a = rom_en && ~I025a && ~cpu_addr[14];
-wire rom_b = rom_en && ~I025a && cpu_addr[14] && diagnostic;
+wire rom_b = rom_en && ~I025a && cpu_addr[14] && (diagnostic | rom2_fitted);
 
 // An 8 KB MOS (MOS 1.2 / 1.21, i023 a 2764) shows at 0000h and 2000h.
 wire [13:0] rom_addr = { cpu_addr[13] & ~rom_8k, cpu_addr[12:0] };
@@ -330,14 +341,15 @@ rom #(.ROMFILE("roms/rom2.mem"), .SIZE(16383)) I008(
   .wdata(rom_wdata)
 );
 
-rom #(.ROMFILE("roms/diagnostic.mem"), .SIZE(1625)) I024(
+// Second socket (2764/27128, link M018): the diagnostic ROM, or Load ROM 2.
+rom #(.ROMFILE("roms/diagnostic.mem"), .SIZE(16383)) I024(
   .clk(clk_sys),
   .cs(~rom_b),
-  .addr(cpu_addr[13:0]),
+  .addr({ cpu_addr[13] & ~rom2_8k, cpu_addr[12:0] }),
   .q(rom_b_dout),
-  .wr(1'b0),
-  .waddr(14'd0),
-  .wdata(8'd0)
+  .wr(rom2_wr),
+  .waddr(rom_waddr),
+  .wdata(rom_wdata)
 );
 
 wire [7:0] ram_dout;
@@ -361,7 +373,10 @@ wire v9938_vram_oe_n;
 
 wire [16:0] vram_addr = m256 ? v9938_vram_addr : { 3'd0, vdp18_vram_addr[13:0] };
 wire [7:0] vram_din = m256 ? v9938_vram_din : vdp18_vram_din;
-wire [7:0] vram_dout;
+wire [7:0] vram_main_dout, vram_exp_dout;
+wire v9938_vram_exp;              // V9938 expansion RAM access (R#45 MXC/MXS/MXD)
+wire vram_exp = m256 & v9938_vram_exp;
+wire [7:0] vram_dout = vram_exp ? vram_exp_dout : vram_main_dout;
 wire vram_we = m256 ? v9938_vram_we_n : ~vdp18_vram_we;
 
 wire [7:0] vdp18_vga_red;
@@ -402,8 +417,18 @@ ram #(.ADDRWIDTH(17), .DATAWIDTH(8)) vram(
   .clk(clk_sys),
   .addr(vram_addr),
   .din(vram_din),
-  .q(vram_dout),
-  .wr_n(vram_we),
+  .q(vram_main_dout),
+  .wr_n(vram_we | vram_exp),
+  .ce_n(1'b0)
+);
+
+// The 256's further 64 KB, the V9938's expansion RAM (MAME: 192 KB VRAM).
+ram #(.ADDRWIDTH(16), .DATAWIDTH(8)) vram_x(
+  .clk(clk_sys),
+  .addr(vram_addr[15:0]),
+  .din(vram_din),
+  .q(vram_exp_dout),
+  .wr_n(vram_we | ~vram_exp),
   .ce_n(1'b0)
 );
 
@@ -495,6 +520,7 @@ VDP vdp9938(
   .PRAMOE_N(v9938_vram_oe_n),
   .PRAMWE_N(v9938_vram_we_n),
   .PRAMADR(v9938_vram_addr),
+  .PRAMEXP(v9938_vram_exp),
   .PRAMDBI(~v9938_vram_oe_n ? vram_dout : 8'd0),
   .PRAMDBO(v9938_vram_din),
 
@@ -614,19 +640,111 @@ einstein_fdc fdc(
   .img_mounted(img_mounted),
   .img_readonly(img_readonly),
   .img_size(img_size),
-  .sd_lba0(sd_lba0),
-  .sd_lba1(sd_lba1),
+  .sd_lba(sd_lba),
   .sd_rd(sd_rd),
   .sd_wr(sd_wr),
   .sd_ack(sd_ack),
   .sd_buff_addr(sd_buff_addr),
   .sd_buff_dout(sd_dout),
-  .sd_buff_din0(sd_din0),
-  .sd_buff_din1(sd_din1),
+  .sd_buff_din(sd_din),
   .sd_buff_wr(sd_dout_strobe),
   .busy(fdc_busy)
 );
 
+
+// Serial port: uPD8251A I060 at 10h (data) / 11h (control), mirrored to 17h.
+// TxC and RxC are CTC channels 0 and 1.
+wire [7:0] usart_dout;
+wire       usart_rts_n, usart_dtr_n;
+i8251_async usart(
+  .clk(clk_sys),
+  .reset(reset),
+  .cs(~PCI),
+  .a0(cpu_addr[0]),
+  .wr(~wr_n),
+  .rd(~rd_n),
+  .din(cpu_dout),
+  .dout(usart_dout),
+  .txc(zc_to[0]),
+  .rxc(zc_to[1]),
+  .txd(uart_txd),
+  .rxd(uart_rxd),
+  .rts_n(usart_rts_n),
+  .dtr_n(usart_dtr_n),
+  .cts_n(1'b0),
+  .dsr_n(uart_dsr_n)
+);
+assign uart_rts_n = usart_rts_n;
+assign uart_dtr_n = usart_dtr_n;
+
+// TC-01 PIO (Z8420 I063) at 30h-33h: 30h data A, 31h control A, 32h data B,
+// 33h control B (A0 = C/D, A1 = B/A). Port A is the Centronics data/strobe, port B the user
+// port. Nothing is attached: the registers read and write as on the chip
+// and the inputs float high. Its interrupts need a printer's ACK strobe,
+// so it never requests one and passes IEI straight through.
+wire [7:0] pio_dout;
+reg        old_pio_wr, old_pio_rd;
+wire       pio_acc_wr = ~PIO & ~wr_n & ~m256;
+wire       pio_acc_rd = ~PIO & ~rd_n & ~m256;
+always @(posedge clk_sys) begin
+  old_pio_wr <= pio_acc_wr;
+  old_pio_rd <= pio_acc_rd;
+end
+z80pio pio(
+  .clk(clk_sys),
+  .reset(reset),
+  .wr(pio_acc_wr & ~old_pio_wr),
+  .rd(pio_acc_rd & ~old_pio_rd),
+  .cd(cpu_addr[0]),
+  .ba(cpu_addr[1]),
+  .din(cpu_dout),
+  .dout(pio_dout),
+  .pa_i(8'hFF),
+  .pb_i(8'hFF),
+  .pa_o(),
+  .pb_o(),
+  .evt(2'b00),
+  .iei(1'b1),
+  .irq(),
+  .ieo(),
+  .ack(1'b0),
+  .reti(1'b0),
+  .vector(),
+  .in_svc()
+);
+
+// 256 joystick ports (256 manual Appendix K; MAME porta_r/portb_r): no PIO,
+// 30h and 32h read the two 9-pin joysticks, active low: b0 up, b1 down,
+// b2 left, b3 right, b4 fire 1, b5 fire 2 (or printer PE/BUSY), b6 printer
+// ERR/ACK (no printer: 1), b7 0. Writes (printer data) are ignored.
+wire [7:0] joy_port_a = { 2'b01, ~joystick_0[5], ~joystick_0[4], ~joystick_0[0], ~joystick_0[1], ~joystick_0[2], ~joystick_0[3] };
+wire [7:0] joy_port_b = { 2'b01, ~joystick_1[5], ~joystick_1[4], ~joystick_1[0], ~joystick_1[1], ~joystick_1[2], ~joystick_1[3] };
+
+// 256 pseudo ADC at 38h (MAME pseudo_adc_r/w): a write selects the axis
+// (4 = L/R joystick 2, 5 = F/B joystick 2, 6 = L/R joystick 1, 7 = F/B
+// joystick 1) and raises the ADC interrupt; a read clears it and returns
+// 7Fh centre, 00h left/down, FFh right/up.
+reg  [7:0] padc_sel;
+reg        padc_intr_n = 1;
+reg        old_adc_n;
+always @(posedge clk_sys) begin
+  old_adc_n <= ADC_n;
+  if (reset) begin
+    padc_sel <= 8'd0;
+    padc_intr_n <= 1'b1;
+  end else if (old_adc_n & ~ADC_n) begin
+    if (~wr_n) begin
+      padc_sel <= cpu_dout;
+      padc_intr_n <= 1'b0;
+    end else if (~rd_n)
+      padc_intr_n <= 1'b1;
+  end
+end
+wire [31:0] padc_joy = padc_sel[1] ? joystick_0 : joystick_1;
+wire [7:0] padc_dout =
+  (padc_sel[2] & ~padc_sel[0]) ? (padc_joy[0] & ~padc_joy[1] ? 8'hFF : padc_joy[1] & ~padc_joy[0] ? 8'h00 : 8'h7F) :
+  (padc_sel[2] &  padc_sel[0]) ? (padc_joy[3] & ~padc_joy[2] ? 8'hFF : padc_joy[2] & ~padc_joy[3] ? 8'h00 : 8'h7F) :
+  8'h7F;
 
 // ADC
 

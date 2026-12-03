@@ -28,7 +28,6 @@ module emu
 
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
-assign {UART_RTS, UART_TXD, UART_DTR} = 0;
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;
 assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = '0;
@@ -60,10 +59,12 @@ assign BUTTONS = 0;
 //   reset: Model, Diagnostic ROM, 256 Language and 256 Video standard (DIP
 //          switches the MOS reads at boot), latched into cfg
 localparam CONF_STR = {
-	"TatungEinstein;;",
+	"TatungEinstein;UART19200:9600:4800:2400:1200:300;",
 	"-;",
 	"S0,DSK,Pri. disk 0;",
 	"S1,DSK,Disk 1;",
+	"S2,DSK,Disk 2;",
+	"S3,DSK,Disk 3;",
 	"F0,ROMBIN,Load ROM;",
 	"-;",
 	"P1,Machine;",
@@ -88,9 +89,11 @@ localparam CONF_STR = {
 	"P2O[5:3],Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
 
 	"P3O[2],Joystick,Digital,Analog;",
+	"P3O[17],Keyboard layout,Einstein,PC;",
 	"P3O[16],Swap Alt/Win keys,No,Yes;",
 
 	"P5O[6],Diagnostic ROM,Off,On;",
+	"P5F1,ROMBIN,Load ROM 2 (I024);",
 
 	"J,Fire;",
 	"V,v",`BUILD_DATE
@@ -103,18 +106,19 @@ wire   [1:0] buttons;
 wire [127:0] status;
 wire  [10:0] ps2_key;
 
-wire   [1:0] img_mounted;
+wire   [3:0] img_mounted;
 wire         img_readonly;
 wire  [63:0] img_size;
-wire  [31:0] sd_lba[2];
-wire   [1:0] sd_rd, sd_wr, sd_ack;
+wire  [31:0] sd_lba[4];
+wire   [3:0] sd_rd, sd_wr, sd_ack;
 wire   [8:0] sd_buff_addr;
 wire   [7:0] sd_buff_dout;
-wire   [7:0] sd_buff_din[2];
+wire   [7:0] sd_buff_din[4];
 wire         sd_buff_wr;
 
 wire         ioctl_download;
 wire  [15:0] ioctl_index;
+wire   [7:0] uart_mode;
 wire         ioctl_wr;
 wire  [26:0] ioctl_addr;
 wire   [7:0] ioctl_dout;
@@ -127,7 +131,7 @@ wire  [15:0] joystick_analog_1;
 wire         pending;
 wire         alpha_led;
 
-hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
+hps_io #(.CONF_STR(CONF_STR), .VDNUM(4)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
@@ -148,6 +152,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
+	.uart_mode(uart_mode),
 	.ioctl_wr(ioctl_wr),
 	.ioctl_addr(ioctl_addr),
 	.ioctl_dout(ioctl_dout),
@@ -157,7 +162,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 	.img_readonly(img_readonly),
 	.img_size(img_size),
 	.sd_lba(sd_lba),
-	.sd_blk_cnt('{6'd0, 6'd0}),
+	.sd_blk_cnt('{default:6'd0}),
 	.sd_rd(sd_rd),
 	.sd_wr(sd_wr),
 	.sd_ack(sd_ack),
@@ -177,6 +182,11 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2)) hps_io
 // Load ROM (index 0; also boot0.rom at core start) writes the running model's
 // MOS and holds the machine in reset while it loads.
 wire rom_dl = ioctl_download && ioctl_index[7:0] == 8'h00;
+// Load ROM 2 (index 1 from the TC-01 Advanced page; boot1.rom comes at core
+// start as index 40h): the second ROM socket I024 at 4000h-7FFFh, which holds
+// the diagnostic ROM until something is loaded there. Once loaded it is
+// fitted, diagnostic option or not.
+wire rom2_dl = ioctl_download && (ioctl_index[7:0] == 8'h01 || ioctl_index[7:0] == 8'h40);
 
 // Settings the machine runs with, taken from the OSD at every reset
 // (osd-standard rule 1). Not while a ROM loads: the ROM goes to the model
@@ -270,7 +280,7 @@ reg [1:0] pll_busy_s = '1;
 always @(posedge clk_sys) pll_busy_s <= {pll_busy_s[0], |pll_hold};
 
 reg reset = 1'b1;
-always @(posedge clk_sys) reset <= reset_req | rom_dl | pll_busy_s[1];
+always @(posedge clk_sys) reset <= reset_req | rom_dl | rom2_dl | pll_busy_s[1];
 
 localparam MCLK_TC01 = 21375000; // TC01 schematics says 10.6875MHz for VDP
 localparam MCLK_256  = 21477270;
@@ -295,16 +305,21 @@ always @(posedge clk_sys) clk_en_10_68m <= ~clk_en_10_68m;
 ///////////////////////   LOAD ROM   /////////////////////////////
 
 // An 8 KB file (MOS 1.2 / 1.21) is mirrored at 2000h, as in its 2764 socket.
-reg rom_8k_tc01 = 0, rom_8k_256 = 0;
+reg rom_8k_tc01 = 0, rom_8k_256 = 0, rom2_8k = 0, rom2_fitted = 0;
 always @(posedge clk_sys) begin
-	reg old_dl;
+	reg old_dl, old_dl2;
 	reg [26:0] last;
 
 	old_dl <= rom_dl;
-	if (rom_dl && ioctl_wr) last <= ioctl_addr;
+	old_dl2 <= rom2_dl;
+	if ((rom_dl | rom2_dl) && ioctl_wr) last <= ioctl_addr;
 	if (old_dl & ~rom_dl) begin
 		if (m256) rom_8k_256  <= last < 27'h2000;
 		else      rom_8k_tc01 <= last < 27'h2000;
+	end
+	if (old_dl2 & ~rom2_dl) begin
+		rom2_8k     <= last < 27'h2000;
+		rom2_fitted <= 1'b1;
 	end
 end
 
@@ -338,8 +353,7 @@ keyboard keyboard(
   .ps2_key(kbd_key),
   .addr(kb_row),
   .kb_cols(kb_col),
-  .kblayout(1'b0),
-  .Fn(),
+  .layout(status[17]),
   .modif({ ctrl, graph, shift }),
   .press_btn(press_btn),
   .alpha_key(alpha_key)
@@ -389,22 +403,30 @@ tatung tatung
 	.img_mounted(img_mounted),
 	.img_readonly(img_readonly),
 	.img_size(img_size),
-	.sd_lba0(sd_lba[0]),
-	.sd_lba1(sd_lba[1]),
+	.sd_lba({sd_lba[3], sd_lba[2], sd_lba[1], sd_lba[0]}),
 	.sd_rd(sd_rd),
 	.sd_wr(sd_wr),
 	.sd_ack(sd_ack),
 	.sd_buff_addr(sd_buff_addr),
 	.sd_dout(sd_buff_dout),
-	.sd_din0(sd_buff_din[0]),
-	.sd_din1(sd_buff_din[1]),
+	.sd_din({sd_buff_din[3], sd_buff_din[2], sd_buff_din[1], sd_buff_din[0]}),
 	.sd_dout_strobe(sd_buff_wr),
 	.fdc_busy(fdc_busy),
+	.uart_txd(UART_TXD),
+	.uart_rxd(UART_RXD),
+	.uart_rts_n(UART_RTS),
+	.uart_dtr_n(UART_DTR),
+	// with no UART mode chosen nothing is plugged in: DSR off (the HPS line
+	// reads asserted then)
+	.uart_dsr_n(UART_DSR | ~|uart_mode),
 
 	.rom_wr(rom_dl && ioctl_wr && ioctl_addr < 27'h4000),
 	.rom_waddr(ioctl_addr[13:0]),
 	.rom_wdata(ioctl_dout),
 	.rom_8k(m256 ? rom_8k_256 : rom_8k_tc01),
+	.rom2_wr(rom2_dl && ioctl_wr && ioctl_addr < 27'h4000),
+	.rom2_8k(rom2_8k),
+	.rom2_fitted(rom2_fitted & ~m256),
 
 	.joystick_0(joystick_0),
 	.joystick_1(joystick_1),

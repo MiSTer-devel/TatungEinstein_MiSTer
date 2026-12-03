@@ -12,22 +12,21 @@ module einstein_sim (
 	input         border,
 	input   [1:0] language,
 	input         diagnostic,
+	input         kb_pc,        // keyboard layout: 0 Einstein, 1 PC
 
 	input  [10:0] ps2_key,
 
 	// floppies (hps_io VD 0 and 1)
-	input   [1:0] img_mounted,
+	input   [3:0] img_mounted,
 	input         img_readonly,
 	input  [63:0] img_size,
-	output [31:0] sd_lba0,
-	output [31:0] sd_lba1,
-	output  [1:0] sd_rd,
-	output  [1:0] sd_wr,
-	input   [1:0] sd_ack,
+	output [127:0] sd_lba,
+	output  [3:0] sd_rd,
+	output  [3:0] sd_wr,
+	input   [3:0] sd_ack,
 	input   [8:0] sd_buff_addr,
 	input   [7:0] sd_buff_dout,
-	output  [7:0] sd_buff_din0,
-	output  [7:0] sd_buff_din1,
+	output [31:0] sd_buff_din,
 	input         sd_buff_wr,
 
 	// Load ROM
@@ -74,8 +73,7 @@ keyboard keyboard(
 	.ps2_key(ps2_key),
 	.addr(kb_row),
 	.kb_cols(kb_col),
-	.kblayout(1'b0),
-	.Fn(),
+	.layout(kb_pc),
 	.modif({ ctrl, graph, shift }),
 	.press_btn(press_btn),
 	.alpha_key(alpha_key)
@@ -96,11 +94,12 @@ tatung tatung(
 	.kb_shift(shift), .kb_ctrl(ctrl), .kb_graph(graph), .kb_down(press_btn), .kb_alpha(alpha_key),
 
 	.img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
-	.sd_lba0(sd_lba0), .sd_lba1(sd_lba1), .sd_rd(sd_rd), .sd_wr(sd_wr), .sd_ack(sd_ack),
-	.sd_buff_addr(sd_buff_addr), .sd_dout(sd_buff_dout), .sd_din0(sd_buff_din0), .sd_din1(sd_buff_din1),
+	.sd_lba(sd_lba), .sd_rd(sd_rd), .sd_wr(sd_wr), .sd_ack(sd_ack),
+	.sd_buff_addr(sd_buff_addr), .sd_dout(sd_buff_dout), .sd_din(sd_buff_din),
 	.sd_dout_strobe(sd_buff_wr), .fdc_busy(fdc_busy),
+	.uart_txd(), .uart_rxd(1'b1), .uart_rts_n(), .uart_dtr_n(), .uart_dsr_n(1'b1),
 
-	.rom_wr(rom_wr), .rom_waddr(rom_waddr), .rom_wdata(rom_wdata), .rom_8k(rom_8k),
+	.rom_wr(rom_wr), .rom_waddr(rom_waddr), .rom_wdata(rom_wdata), .rom_8k(rom_8k), .rom2_wr(1'b0), .rom2_8k(1'b0), .rom2_fitted(1'b0),
 
 	.joystick_0(joystick_0), .joystick_1(joystick_1),
 	.joystick_analog_0(16'd0), .joystick_analog_1(16'd0),
