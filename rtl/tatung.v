@@ -1,10 +1,8 @@
 
 module tatung(
-  input clk_sys, // 32
-  input clk_cpu, // 4
-  input clk_vdp, // 10
-  input clk_fdc, // cen 4
-  input clk_vdp9938, // 20
+  input clk_sys, // 21.375 / 21.47727
+  input clk_en_10_68m,
+  input clk_en_4m,
   input reset,
 
   output [7:0] vga_red,
@@ -192,17 +190,19 @@ end
 
 // 2M clock & enable
 
-reg [3:0] clk_cnt;
-wire clk_2 = clk_cnt[3];
-wire cen_2 = clk_cnt == 4'b1111;
-always @(posedge clk_sys) clk_cnt <= clk_cnt + 4'd1;
+reg clk_2m, clk_2m_l;
+wire clk_en_2m = ~clk_2m_l & clk_2m;
+always @(posedge clk_sys) begin
+	clk_2m_l <= clk_2m;
+	if (clk_en_4m) clk_2m <= ~clk_2m;
+end
 
 // CPU
 
 t80s t80s(
   .RESET_n(~reset),
-  .CLK(clk_cpu),
-  .CEN(1'b1),
+  .CLK(clk_sys),
+  .CEN(clk_en_4m),
   .WAIT_n(1'b1),
   .INT_n(int_n),
   .NMI_n(1'b1),
@@ -358,8 +358,8 @@ wire [7:0] vdp_dout = m256 ? v9938_dout : vdp18_dout;
 // VDP #1 (TC01)
 
 vdp18_core vdp18(
-  .clk_i(clk_vdp),
-  .clk_en_10m7_i(1'b1),
+  .clk_i(clk_sys),
+  .clk_en_10m7_i(clk_en_10_68m),
   .reset_n_i(~reset),
 
   .csr_n_i(VDP_n|rd_n),
@@ -408,9 +408,9 @@ always @(posedge clk_sys) begin
 end
 
 VDP vdp9938(
-  .CLK21M(clk_vdp9938),
+  .CLK21M(clk_sys),
   .RESET(reset),
-  .REQ(v9938_req),
+  .REQ(v9938_req & ~v9938_ack),
   .ACK(v9938_ack),
   .WRT(v9938_cpu_wr),
   .ADR(cpu_addr),
@@ -455,7 +455,7 @@ wire soft_reset = ~(~(PSG_n|cpu_addr[1]) | reset);
 jt49_bus I030(
   .rst_n(soft_reset),
   .clk(clk_sys),
-  .clk_en(cen_2),
+  .clk_en(clk_en_2m),
   .bdir(~(PSG_n|wr_n)),
   .bc1(~(PSG_n|cpu_addr[0])),
   .din(cpu_dout),
@@ -478,7 +478,6 @@ wire [3:0] zc_to;
 wire ctc_int_n;
 wire ctc_doe;
 wire [7:0] ctc_dout;
-wire clk_ctc = clk_cpu;
 wire ctc_ieo;
 
 wire zreti;
@@ -486,8 +485,8 @@ wire zspm1;
 
 z80reti z80reti(
   .I_RESET(reset),
-  .I_CLK(clk_ctc),
-  .I_CLKEN(1'b1),
+  .I_CLK(clk_sys),
+  .I_CLKEN(clk_en_4m),
   .I_M1_n(m1_n),
   .I_MREQ_n(mreq_n),
   .I_IORQ_n(iorq_n),
@@ -497,8 +496,8 @@ z80reti z80reti(
 
 z80ctc ctc(
   .I_RESET(reset),
-  .I_CLK(clk_ctc),
-  .I_CLKEN(1'b1),
+  .I_CLK(clk_sys),
+  .I_CLKEN(clk_en_4m),
   .I_A(cpu_addr[1:0]),
   .I_D(cpu_dout),
   .O_D(ctc_dout),
@@ -512,7 +511,7 @@ z80ctc ctc(
   .O_INT_n(ctc_int_n),
   .I_IEI(kb_int_n),
   .O_IEO(ctc_ieo),
-  .I_TI({ zc_to[2], {3{clk_2}} }),
+  .I_TI({ zc_to[2], {3{clk_2m}} }),
   .O_TO(zc_to)
 );
 
@@ -532,7 +531,7 @@ always @(posedge clk_sys)
 
 wd1793 #(.RWMODE(1), .EDSK(1)) fdc(
   .clk_sys(clk_sys),
-  .ce(clk_fdc),
+  .ce(clk_en_4m),
   .reset(~soft_reset),
   .io_en(~FDC_n),
   .rd(~rd_n),
