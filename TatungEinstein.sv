@@ -67,7 +67,7 @@ localparam CONF_STR = {
 	"S1,DSK,Disk 1;",
 	"S2,DSK,Disk 2;",
 	"S3,DSK,Disk 3;",
-	"F0,ROMBIN,Load ROM;",
+	"F0,ROM,Load ROM;",
 	"-;",
 	"P1,Machine;",
 	"P2,Video;",
@@ -203,14 +203,15 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(4)) hps_io
 
 ///////////////////////   RESET   ////////////////////////////////
 
-// Load ROM (index 0; also boot0.rom at core start) writes the running model's
+// Load ROM (index 0; also boot0.rom at core start; .ROM only, because a second
+// extension would come as index 40h, which is boot1.rom's) writes the running model's
 // MOS and holds the machine in reset while it loads.
 wire rom_dl = ioctl_download && ioctl_index[7:0] == 8'h00;
 // Load ROM 2 (index 1 from the TC-01 Advanced page; boot1.rom comes at core
-// start as index 40h): the second ROM socket I024 at 4000h-7FFFh, which holds
+// start as index 40h; a .BIN file comes as 41h): the second ROM socket I024 at 4000h-7FFFh, which holds
 // the diagnostic ROM until something is loaded there. Once loaded it is
 // fitted, diagnostic option or not.
-wire rom2_dl = ioctl_download && (ioctl_index[7:0] == 8'h01 || ioctl_index[7:0] == 8'h40);
+wire rom2_dl = ioctl_download && (ioctl_index[5:0] == 6'h01 || ioctl_index[7:0] == 8'h40);
 
 // Settings the machine runs with, taken from the OSD at every reset
 // (osd-standard rule 1). Not while a ROM loads: the ROM goes to the model
@@ -511,8 +512,8 @@ assign VGA_SL = sl;
 // the TK02's 16 MHz dots get 4. (6 x clk_sys, 8 clocks a dot, failed timing
 // in the sys scaler's input.) The VDPs' outputs are registered in clk_sys,
 // then taken in clk_vid: the pixel enable (one clk_sys long) only in the
-// first clk_vid of that clk_sys, so each dot counts once. HQ2x stays off on
-// the 256 as before.
+// first clk_vid of that clk_sys, so each dot counts once. The 256's V9938
+// dots (clk_sys / 2) get 6 clk_vid, enough for HQ2x (it needs 4).
 wire scandoubler = (sfx != 3'd0) || forced_scandoubler;
 
 assign CLK_VIDEO = clk_vid;
@@ -571,7 +572,7 @@ video_mixer #(.LINE_LENGTH(640), .GAMMA(1)) video_mixer
 
 	.ce_pix(show80 ? tk02_ce_pix : ce_pix_vdp),
 	.scandoubler(scandoubler),
-	.hq2x(sfx == 3'd1 && ~m256),
+	.hq2x(sfx == 3'd1),
 
 	.VGA_DE(vga_de),
 	.R(show80 ? rgb80[23:16] : vdp_r),

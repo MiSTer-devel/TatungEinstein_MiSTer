@@ -13,7 +13,7 @@ Menu
 | Page | Option | Notes |
 |---|---|---|
 | (top) | Pri. disk 0, Disk 1, Disk 2, Disk 3 | Four drives: 0 and 1 internal, 2 and 3 external. |
-| (top) | Load ROM | Replaces the MOS ROM (8 or 16 KB) until the core is reloaded. Name it `boot0.rom` (or `boot.rom`) in `games/TatungEinstein` to load it at start-up. |
+| (top) | Load ROM | A `.ROM` file: replaces the MOS ROM (8 or 16 KB) until the core is reloaded. Name it `boot0.rom` (or `boot.rom`) in `games/TatungEinstein` to load it at start-up. |
 | Machine | Model | TC-01 or Einstein 256. |
 | Machine | Language | 256 only: the DIP switches the MOS reads (English, ASCII, German, Spanish). |
 | Machine | 80-column card | TC-01 with the TK02 character ROM loaded: the TK02 80-column unit on the Tatung Pipe, On or Off. |
@@ -22,7 +22,7 @@ Menu
 | Video | Border | TC-01 only: show the overscan border. |
 | Video | Display | With the 80-column card: Auto, 80-column or Colour, see 80-column card. |
 | Video | 80-col charset | The card's link M004: Modified (ASCII) or Normal (the Einstein's own characters and graphics). |
-| Video | Aspect ratio, Scale, Scandoubler Fx | Standard MiSTer video options. HQ2x is TC-01 only. |
+| Video | Aspect ratio, Scale, Scandoubler Fx | Standard MiSTer video options. |
 | Input | Keyboard layout | Einstein or PC, see Keys. |
 | Input | Joystick, Swap Alt/Win keys | |
 | Advanced | Diagnostic ROM | TC-01 only. |
@@ -106,7 +106,6 @@ Not implemented
 - The 256's cassette input and mouse (port 26h bits 7 and 6).
 - The Tatung Pipe's other expansion cards (only the 80-column card is there).
 - The floppy controller is four WD1793 replicas, one per drive, so each drive keeps its own track register; the real WD1770 has one.
-- HQ2x on the 256.
 
 Building and testing
 --------------------
