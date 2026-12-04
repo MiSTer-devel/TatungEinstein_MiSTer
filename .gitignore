@@ -42,3 +42,6 @@ output_files.*.log
 verilator/obj_*/
 verilator/out/
 verilator/gen/
+
+# Reference material (ROMs, schematics, disassemblies): not redistributed
+refs/
