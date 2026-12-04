@@ -251,6 +251,7 @@ static void usage() {
          "  --ntsc           60 Hz (TC-01 VDP; 256 DIP 1)\n"
          "  --border         TC-01 border on\n"
          "  --diag           diagnostic ROM\n"
+         "  --hold MS        keep the machine in reset MS ms after mounting (lets the FDC finish scanning the image)\n"
          "  --diag-at F      at frame F: diagnostic ROM on and reset (as OSD Apply and reset)\n"
          "  --pc-keys        PC keyboard layout (symbolic)\n"
          "  --lang N         256 language DIP (0-3)\n"
@@ -268,7 +269,7 @@ static void usage() {
          "  --outdir DIR     PNGs (default out)\n");
 }
 
-static int diag_at = -1;
+static int diag_at = -1, hold_ms = 0;
 
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
@@ -280,6 +281,7 @@ int main(int argc, char** argv) {
     else if (a == "--ntsc") ntsc = true;
     else if (a == "--border") border = true;
     else if (a == "--diag") diag = true;
+    else if (a == "--hold") hold_ms = atoi(next().c_str());
     else if (a == "--diag-at") diag_at = atoi(next().c_str());
     else if (a == "--lang") language = atoi(next().c_str());
     else if (a == "--rom") rom_path = next();
@@ -327,6 +329,7 @@ int main(int argc, char** argv) {
   size_t sched_i = 0;
 
   for (int i = 0; i < 200; i++) tick();
+  for (uint64_t i = 0, n = (uint64_t)(clk_hz * hold_ms / 1000); i < n; i++) { tick(); sd_step(); }
   top->reset = 0;
 
   const double wav_rate = 48000.0;
@@ -398,7 +401,7 @@ int main(int argc, char** argv) {
       static uint16_t ra = 0; static bool prd = false;
       bool rd = io && !r->einstein_sim__DOT__tatung__DOT__rd_n;
       if (rd) ra = a;
-      if (!rd && prd && (ra & 0xF8) != 0x08 && (ra & 0xFF) != 0x1B)
+      if (!rd && prd && (ra & 0xF8) != 0x08 && ((ra & 0xFF) != 0x1B || getenv("IO_LOG_DATA")))
         printf("io f%d R %02X=%02X\n", frame, ra & 0xFF, last_din);
       if (rd) last_din = r->einstein_sim__DOT__tatung__DOT__cpu_din;
       prd = rd;

@@ -72,6 +72,7 @@ The sound and picture faults reported on the forum and in issues #3, #5 and #7 c
 - The 256's joystick ports (30h, 32h) and pseudo ADC (38h), and its 192 KB of video RAM (the V9938's expansion RAM), with the R#14 fix from the Geneve 9640 core's V9938.
 - Two keyboard layouts; Esc is ESC (it was SPACE), and Insert, Delete and F10 are mapped.
 - Load ROM 2 for the second ROM socket.
+- The floppy controller: track 0 comes from the head position (the diagnostic's FDC test failed after a reset); status bit 7 is the WD1770's Motor On, which goes off after ten idle revolutions (Games Night, Card Sharp); on double-sided images the side is matched (Hyperball 1 and 2); and protected disks with several sectors of one ID get them in turn, as the disk rotates (Jump Mania).
 - The `sys` framework is updated to the current Template_MiSTer.
 
 Not implemented

@@ -13,6 +13,12 @@
 // replica, so the controller always answers. Each replica keeps its own
 // track register (the real WD1770's is shared; the DOS seeks per drive).
 //
+// DS(1): a read matches the side as well as the sector number. Without it,
+// double-sided images (Hyperball, Jump Mania) read the side 0 sector when
+// side 1 was selected. On a single-sided image the side is ignored, as a
+// single-sided drive ignores the side line: some protected loaders (Elite,
+// Southern Belle, Dragon's Lair, Druid) select side 1 on single-sided disks.
+//
 // The "ready" input is the image being mounted, whatever is selected: the
 // WD1770 has no READY pin, and the BIOS has always worked with this.
 //
@@ -72,7 +78,7 @@ end
 genvar d;
 generate
     for (d = 0; d < 4; d = d + 1) begin : drive
-        wd1793 #(.RWMODE(1), .EDSK(1)) fdc
+        wd1793 #(.RWMODE(1), .EDSK(1), .DS(1)) fdc
         (
             .clk_sys(clk),
             .ce(ce),
