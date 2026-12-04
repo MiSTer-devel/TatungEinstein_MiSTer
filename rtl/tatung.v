@@ -13,10 +13,12 @@
 //   21 ADC int mask   22 Alpha lock toggle      23 drive select
 //   24 ROM toggle     25 fire int mask          26 256 system status
 //   28-2B CTC         30-33 PIO (256: joysticks) 38 ADC (256: pseudo ADC)
+//   40-4F (TC-01) Tatung Pipe: the TK02 80-column card, if fitted
 //   80 (256) VDP int mask, bit 1 printer strobe
 
 module tatung(
   input clk_sys, // 21.375 / 21.47727
+  input clk_vid, // 3 x clk_sys, same PLL: the TK02's display side
   input clk_en_10_68m,
   input clk_en_4m,
   input reset,
@@ -82,6 +84,27 @@ module tatung(
   input [1:0] language,   // 256: DIP 3-4, 0 English, 1 ASCII, 2 German, 3 Spanish
   input analog,
   input m256,
+
+  // TC-01 user port: the mouse (hps_io ps2_mouse)
+  input [24:0] ps2_mouse,
+
+  // TK02 80-column card on the Tatung Pipe (TC-01)
+  input        tk02_en,
+  input        tk02_m002,     // link M002: 1 = 525 lines / 60 Hz
+  input        tk02_m003,     // link M003: 1 = automatic 80 columns
+  input        tk02_m004,     // link M004: 1 = normal Einstein characters
+  input        tk02_rom_wr,   // character ROM load
+  input [12:0] tk02_rom_addr,
+  input  [7:0] tk02_rom_data,
+  output       tk02_ce_pix,   // clk_vid domain from here
+  output       tk02_video,
+  output       tk02_hsync,    // positive
+  output       tk02_vsync,    // positive
+  output       tk02_de,
+  output       tk02_hblank,
+  output       tk02_vblank,
+  output       tk02_ram_wr,   // clk_sys: CPU write to the card's RAM
+  output       vdp_wr,        // clk_sys: CPU write to the VDP
   output alpha_led        // Alpha Lock LED (port 22h toggles it)
 );
 
@@ -113,6 +136,7 @@ wire [7:0] cpu_din =
   ~PIO & ~rd_n & m256 & ~cpu_addr[0] ? (cpu_addr[1] ? joy_port_b : joy_port_a) :
   ~PIO & ~rd_n & ~m256 ? pio_dout :
   ~PCI & ~rd_n ? usart_dout :
+  tk02_dout_en ? tk02_dout :
   ~MB_n & ~rd_n & m256 ? { 2'b01, DIPS, ~I025a, kb_alpha } : // system status
   ctc_doe ? ctc_dout :
   rom_a ? rom_a_dout :
@@ -678,10 +702,19 @@ assign uart_rts_n = usart_rts_n;
 assign uart_dtr_n = usart_dtr_n;
 
 // TC-01 PIO (Z8420 I063) at 30h-33h: 30h data A, 31h control A, 32h data B,
-// 33h control B (A0 = C/D, A1 = B/A). Port A is the Centronics data/strobe, port B the user
-// port. Nothing is attached: the registers read and write as on the chip
-// and the inputs float high. Its interrupts need a printer's ACK strobe,
-// so it never requests one and passes IEI straight through.
+// 33h control B (A0 = C/D, A1 = B/A). Port A is the Centronics data/strobe,
+// port B the user port, where the mouse is (rtl/tc01_mouse.sv; with the mouse
+// still its lines read high, as with nothing plugged in). No printer: port A's
+// inputs float high. Its interrupts need a printer's ACK strobe, so it never
+// requests one and passes IEI straight through.
+wire [7:0] mouse_port;
+tc01_mouse mouse(
+  .clk(clk_sys),
+  .reset(reset),
+  .ps2_mouse(ps2_mouse),
+  .port(mouse_port)
+);
+
 wire [7:0] pio_dout;
 reg        old_pio_wr, old_pio_rd;
 wire       pio_acc_wr = ~PIO & ~wr_n & ~m256;
@@ -700,7 +733,7 @@ z80pio pio(
   .din(cpu_dout),
   .dout(pio_dout),
   .pa_i(8'hFF),
-  .pb_i(8'hFF),
+  .pb_i(mouse_port),
   .pa_o(),
   .pb_o(),
   .evt(2'b00),
@@ -770,5 +803,38 @@ ADC0844 adc(
   .dj1(dj1),
   .dj2(dj2)
 );
+
+// TK02 80-column card on the Tatung Pipe (TC-01 only): 40h-4Fh.
+wire [7:0] tk02_dout;
+wire       tk02_dout_en;
+tk02 tk02(
+  .clk_sys(clk_sys),
+  .clk_vid(clk_vid),
+  .reset(reset),
+  .enable(tk02_en & ~m256),
+  .io_en(io_en),
+  .cpu_addr(cpu_addr),
+  .cpu_din(cpu_dout),
+  .cpu_rd_n(rd_n),
+  .cpu_wr_n(wr_n),
+  .cpu_dout(tk02_dout),
+  .dout_en(tk02_dout_en),
+  .m002(tk02_m002),
+  .m003(tk02_m003),
+  .m004(tk02_m004),
+  .rom_wr(tk02_rom_wr),
+  .rom_addr(tk02_rom_addr),
+  .rom_data(tk02_rom_data),
+  .ram_wr(tk02_ram_wr),
+  .ce_pix(tk02_ce_pix),
+  .video(tk02_video),
+  .hsync(tk02_hsync),
+  .vsync(tk02_vsync),
+  .de(tk02_de),
+  .hblank(tk02_hblank),
+  .vblank(tk02_vblank)
+);
+
+assign vdp_wr = ~VDP_n & ~wr_n;
 
 endmodule

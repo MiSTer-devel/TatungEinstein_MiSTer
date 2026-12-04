@@ -1,9 +1,12 @@
 // Simulation top for the Einstein core: rtl/tatung.v with the keyboard and the
 // clock enables of TatungEinstein.sv. One sim clock = one clk_sys (21.375 MHz
 // TC-01, 21.47727 MHz 256: MCLK below). The hps_io side (SD blocks, ROM
-// download, PS/2 keys) is driven from sim_main.cpp.
+// download, PS/2 keys) is driven from sim_main.cpp. clk_vid (3 x clk_sys,
+// rising with it) runs only the TK02's display; the harness toggles it only
+// with --tk02.
 module einstein_sim (
 	input         clk_sys,
+	input         clk_vid,
 	input         reset,
 
 	// OSD settings
@@ -15,6 +18,23 @@ module einstein_sim (
 	input         kb_pc,        // keyboard layout: 0 Einstein, 1 PC
 
 	input  [10:0] ps2_key,
+	input  [24:0] ps2_mouse,
+
+	// TK02 80-column card
+	input         tk02_en,
+	input         tk02_m003,
+	input         tk02_m004,
+	input         tk02_rom_wr,
+	input  [12:0] tk02_rom_addr,
+	input   [7:0] tk02_rom_data,
+	output        tk02_ce_pix,
+	output        tk02_video,
+	output        tk02_hsync,
+	output        tk02_vsync,
+	output        tk02_de,
+	output        tk02_hblank,
+	output        tk02_vblank,
+	output        auto80,       // Display = Auto would show the 80-column screen
 
 	// floppies (hps_io VD 0 and 1)
 	input   [3:0] img_mounted,
@@ -64,6 +84,12 @@ end
 reg clk_en_10_68m = 0;
 always @(posedge clk_sys) clk_en_10_68m <= ~clk_en_10_68m;
 
+wire tk02_ram_wr, vdp_wr;
+tk02_auto tk02_auto(
+	.clk(clk_sys), .reset(reset), .enable(tk02_en & ~m256),
+	.card_wr(tk02_ram_wr), .vdp_wr(vdp_wr), .show80(auto80)
+);
+
 wire [7:0] kb_row, kb_col;
 wire shift, ctrl, graph, press_btn, alpha_key;
 
@@ -81,6 +107,7 @@ keyboard keyboard(
 
 tatung tatung(
 	.clk_sys(clk_sys),
+	.clk_vid(clk_vid),
 	.clk_en_10_68m(clk_en_10_68m),
 	.clk_en_4m(clk_en_4m),
 	.reset(reset),
@@ -105,7 +132,13 @@ tatung tatung(
 	.joystick_analog_0(16'd0), .joystick_analog_1(16'd0),
 
 	.diagnostic(diagnostic), .border(border), .pal(pal), .language(language),
-	.analog(1'b0), .m256(m256), .alpha_led(alpha_led)
+	.analog(1'b0), .m256(m256), .alpha_led(alpha_led),
+
+	.ps2_mouse(ps2_mouse),
+	.tk02_en(tk02_en), .tk02_m002(~pal), .tk02_m003(tk02_m003), .tk02_m004(tk02_m004),
+	.tk02_rom_wr(tk02_rom_wr), .tk02_rom_addr(tk02_rom_addr), .tk02_rom_data(tk02_rom_data),
+	.tk02_ce_pix(tk02_ce_pix), .tk02_video(tk02_video), .tk02_hsync(tk02_hsync), .tk02_vsync(tk02_vsync),
+	.tk02_de(tk02_de), .tk02_hblank(tk02_hblank), .tk02_vblank(tk02_vblank), .tk02_ram_wr(tk02_ram_wr), .vdp_wr(vdp_wr)
 );
 
 endmodule

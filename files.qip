@@ -17,6 +17,10 @@ set_global_assignment -name VERILOG_FILE rtl/ctc/z80ctc.v
 set_global_assignment -name VERILOG_FILE rtl/ctc/z80reti.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/pio/z80pio.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/serial/i8251_async.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tc01_mouse.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tk02/tk02.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tk02/tk02_auto.sv
+set_global_assignment -name VERILOG_FILE rtl/tk02/um6845r.v
 
 set_global_assignment -name VHDL_FILE "rtl/vdp18/vdp18_pack-p.vhd"
 set_global_assignment -name VHDL_FILE rtl/vdp18/vdp18_pattern.vhd

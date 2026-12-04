@@ -23,6 +23,9 @@ static std::set<int> shots, text_frames;
 static bool kb_pc = false;
 static uint8_t last_din = 0;
 static bool text_end = false, psg_log = false, io_log = false, probe = false;
+static std::string tk02_path;
+static bool tk02 = false, show80 = false, m003 = false, m004 = false;
+static std::set<int> text80_frames;
 
 // ---------------------------------------------------------------- PNG
 static void put32(std::vector<uint8_t>& v, uint32_t x) {
@@ -147,10 +150,88 @@ static std::vector<uint8_t> read_file(const std::string& p) {
   fclose(f); return d;
 }
 
+// ---------------------------------------------------------------- TK02 video
+// The 80-column picture on clk_vid: tk02_ce_pix per dot, a line is the dots
+// with tk02_de, a frame ends at the start of tk02_vsync.
+static const int FB80_W = 800, FB80_H = 320;
+static std::vector<uint8_t> fb80(FB80_W * FB80_H * 3), fb80_last(FB80_W * FB80_H * 3);
+static int x80 = 0, y80 = 0, w80 = 0, last_w80 = 0, last_h80 = 0, frames80 = 0;
+static bool prev_vs80 = false;
+static uint64_t vid_cycles = 0, frame80_start = 0, last_frame80_len = 0;
+static bool prev_hb80 = true, line80_px = false;
+static void vid_sample() {
+  vid_cycles++;
+  if (!top->tk02_ce_pix) return;
+  // as the scaler gets it: dots while neither blank is set, a line ends at
+  // the start of HBlank, a frame at the start of VSync
+  bool hb = top->tk02_hblank, vb = top->tk02_vblank;
+  if (!hb && !vb) {
+    if (x80 < FB80_W && y80 < FB80_H) {
+      uint8_t* p = &fb80[(y80 * FB80_W + x80) * 3];
+      uint8_t v = (top->tk02_video && top->tk02_de) ? 0xFF : 0x00; p[0] = v; p[1] = v; p[2] = v;
+    }
+    x80++; line80_px = true;
+  }
+  if (hb && !prev_hb80) {
+    if (line80_px) { w80 = std::max(w80, x80); y80++; }
+    x80 = 0; line80_px = false;
+  }
+  prev_hb80 = hb;
+  bool vs = top->tk02_vsync;
+  if (vs && !prev_vs80) {
+    if (y80) { fb80_last = fb80; last_w80 = w80; last_h80 = y80; }
+    std::fill(fb80.begin(), fb80.end(), 0);
+    last_frame80_len = vid_cycles - frame80_start; frame80_start = vid_cycles;
+    x80 = 0; y80 = 0; w80 = 0; frames80++;
+  }
+  prev_vs80 = vs;
+}
+
 static void tick() {
-  top->clk_sys = 0; top->eval();
-  top->clk_sys = 1; top->eval();
+  if (!tk02) {
+    top->clk_sys = 0; top->eval();
+    top->clk_sys = 1; top->eval();
+  } else {
+    // clk_vid = 3 x clk_sys, both rising together (clk_sys falls between
+    // the second and third clk_vid rises, close enough: nothing uses it)
+    for (int k = 0; k < 3; k++) {
+      top->clk_vid = 0; top->eval();
+      top->clk_vid = 1;
+      if (k == 0) top->clk_sys = 1;
+      if (k == 2) top->clk_sys = 0;
+      top->eval();
+      vid_sample();
+    }
+  }
   cycles++;
+}
+
+// TK02 text: the card's RAM from the 6845's start address, R1 x R6.
+static void print_text80(int f) {
+  auto* r = top->rootp;
+  auto& ram = r->einstein_sim__DOT__tatung__DOT__tk02__DOT__ram;
+  int start = (r->einstein_sim__DOT__tatung__DOT__tk02__DOT__crtc__DOT__R12_start_addr_h << 8) |
+              r->einstein_sim__DOT__tatung__DOT__tk02__DOT__crtc__DOT__R13_start_addr_l;
+  int cols = r->einstein_sim__DOT__tatung__DOT__tk02__DOT__crtc__DOT__R1_h_displayed;
+  int rows = r->einstein_sim__DOT__tatung__DOT__tk02__DOT__crtc__DOT__R6_v_displayed;
+  printf("---- frame %d TK02 text (start %04X, %d x %d)\n", f, start, cols, rows);
+  for (int y = 0; y < rows && y < 32; y++) {
+    std::string line;
+    for (int x = 0; x < cols && x < 128; x++) { uint8_t c = ram[(start + y * cols + x) & 0x7FF] & 0x7F; line += (c >= 32 && c < 127) ? (char)c : ' '; }
+    while (!line.empty() && line.back() == ' ') line.pop_back();
+    printf("|%s\n", line.c_str());
+  }
+}
+
+// ---------------------------------------------------------------- mouse
+// --mouse DX,DY,BUTTONS,N@F: N PS/2 packets, one per frame from frame F.
+struct MouseEv { int frame, dx, dy, btn; };
+static std::vector<MouseEv> mouse_ev;
+static int mouse_toggle = 0;
+static void send_mouse(const MouseEv& m) {
+  mouse_toggle ^= 1;
+  uint32_t b0 = (m.btn & 7) | 8 | (m.dx < 0 ? 0x10 : 0) | (m.dy < 0 ? 0x20 : 0);
+  top->ps2_mouse = ((uint32_t)mouse_toggle << 24) | ((uint32_t)(m.dy & 0xFF) << 16) | ((uint32_t)(m.dx & 0xFF) << 8) | b0;
 }
 
 // ---------------------------------------------------------------- SD (hps_io)
@@ -266,7 +347,12 @@ static void usage() {
          "  --psg-log        log PSG register writes\n"
          "  --io-log         log I/O writes (not the VDP) and FDC/drive reads\n"
          "  --ram-dump FILE  the 64 KB of RAM at the end\n"
-         "  --outdir DIR     PNGs (default out)\n");
+         "  --outdir DIR     PNGs (default out)\n"
+         "  --tk02 FILE      fit the TK02 80-column card with this character ROM\n"
+         "  --m003           TK02 link M003: start in 80 columns   --m004  normal Einstein characters\n"
+         "  --show80         PNG shots show the TK02's screen (the last whole 80-column frame)\n"
+         "  --text80 F       print the TK02 text screen at frame F (repeatable)\n"
+         "  --mouse DX,DY,B,N@F  N mouse packets (PS/2 counts, dy up, B bit0 left bit1 right), one a frame from F\n");
 }
 
 static int diag_at = -1, hold_ms = 0;
@@ -302,6 +388,14 @@ int main(int argc, char** argv) {
     else if (a == "--pc-keys") kb_pc = true;
     else if (a == "--ram-dump") ram_dump = next();
     else if (a == "--outdir") outdir = next();
+    else if (a == "--tk02") { tk02_path = next(); tk02 = true; }
+    else if (a == "--m003") m003 = true;
+    else if (a == "--m004") m004 = true;
+    else if (a == "--show80") show80 = true;
+    else if (a == "--text80") text80_frames.insert(atoi(next().c_str()));
+    else if (a == "--mouse") { std::string t = next(); int dx = 0, dy = 0, b = 0, n = 1, f = 100;
+      sscanf(t.c_str(), "%d,%d,%d,%d@%d", &dx, &dy, &b, &n, &f);
+      for (int k = 0; k < n; k++) mouse_ev.push_back({f + k, dx, dy, b}); }
     else if (a == "--help" || a == "-h") { usage(); return 0; }
     else if (a[0] == '+') ;
     else { fprintf(stderr, "unknown option %s\n", a.c_str()); usage(); return 1; }
@@ -312,8 +406,19 @@ int main(int argc, char** argv) {
   top = new Veinstein_sim;
   top->m256 = m256; top->pal = !ntsc; top->border = border; top->diagnostic = diag; top->kb_pc = kb_pc;
   top->language = language;
+  top->tk02_en = tk02; top->tk02_m003 = m003; top->tk02_m004 = m004;
   top->reset = 1;
   for (int i = 0; i < 200; i++) tick();
+  if (tk02) {
+    auto d = read_file(tk02_path);
+    for (size_t a = 0; a < d.size() && a < 0x2000; a++) {
+      top->tk02_rom_wr = 1; top->tk02_rom_addr = a; top->tk02_rom_data = d[a]; tick();
+    }
+    top->tk02_rom_wr = 0;
+    printf("TK02 character ROM %s: %zu bytes\n", tk02_path.c_str(), d.size());
+  }
+  std::sort(mouse_ev.begin(), mouse_ev.end(), [](const MouseEv& a, const MouseEv& b) { return a.frame < b.frame; });
+  size_t mouse_i = 0;
 
   if (!rom_path.empty()) {
     auto d = read_file(rom_path);
@@ -347,6 +452,9 @@ int main(int argc, char** argv) {
     }
     tick();
     sd_step();
+
+    if (tk02) { static int pa = -1; if (top->auto80 != pa) { pa = top->auto80; printf("f%d: Display Auto -> %s\n", frame, pa ? "80-column" : "colour"); } }
+    if (mouse_i < mouse_ev.size() && mouse_ev[mouse_i].frame <= frame) send_mouse(mouse_ev[mouse_i++]);
 
     // keys scheduled for this frame, a few ms apart
     if (sched_i < sched.size() && sched[sched_i].frame <= frame && cycles >= ps2_wait) {
@@ -423,12 +531,20 @@ int main(int argc, char** argv) {
       int h = vy, w = max_w;
       last_frame_len = cycles - frame_start; frame_start = cycles;
       bool shot = shots.count(frame) || (every && frame % every == 0 && frame);
-      if (shot && w && h) {
+      if (shot && show80) {
+        char name[64]; snprintf(name, sizeof name, "/frame80_%05d.png", frame);
+        if (last_w80 && last_h80) {
+          write_png(outdir + name, std::min(last_w80, FB80_W), std::min(last_h80, FB80_H), fb80_last, FB80_W);
+          printf("frame %d: TK02 %dx%d, %.3f Hz -> %s%s\n", frame, last_w80, last_h80,
+                 last_frame80_len ? clk_hz * 3 / last_frame80_len : 0.0, outdir.c_str(), name);
+        } else printf("frame %d: TK02 no picture (%d frames)\n", frame, frames80);
+      } else if (shot && w && h) {
         char name[64]; snprintf(name, sizeof name, "/frame_%05d.png", frame);
         write_png(outdir + name, std::min(w, FB_W), std::min(h, FB_H), fb, FB_W);
         printf("frame %d: %dx%d, %.3f Hz -> %s%s\n", frame, w, h, clk_hz / last_frame_len, outdir.c_str(), name);
       }
       if (text_frames.count(frame)) print_text(frame);
+      if (text80_frames.count(frame) && tk02) print_text80(frame);
       std::fill(fb.begin(), fb.end(), 0);
       widths.clear(); max_w = 0; vy = 0; vx = 0;
       frame++;

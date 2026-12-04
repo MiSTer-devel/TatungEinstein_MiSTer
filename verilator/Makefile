@@ -29,6 +29,7 @@ V_SRC = sim.vlt $(TOP).sv \
 	$(RTL)/tatung.v $(RTL)/keyboard.sv $(RTL)/rom.v $(RTL)/ram.v $(RTL)/x74138.v \
 	$(RTL)/T74148.v $(RTL)/T74244.v $(RTL)/ADC0844.v $(RTL)/einstein_fdc.sv $(RTL)/fdc/wd1793.sv \
 	$(RTL)/ctc/z80ctc.v $(RTL)/ctc/z80reti.v $(RTL)/pio/z80pio.sv $(RTL)/serial/i8251_async.sv \
+	$(RTL)/tc01_mouse.sv $(RTL)/tk02/tk02.sv $(RTL)/tk02/tk02_auto.sv $(RTL)/tk02/um6845r.v \
 	$(RTL)/jt49/jt49_bus.v $(RTL)/jt49/jt49.v $(RTL)/jt49/jt49_cen.v $(RTL)/jt49/jt49_div.v \
 	$(RTL)/jt49/jt49_eg.v $(RTL)/jt49/jt49_exp.v $(RTL)/jt49/jt49_noise.v
 
