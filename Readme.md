@@ -24,6 +24,8 @@ Menu
 | Advanced | Diagnostic ROM | TC-01 only. |
 | Advanced | Load ROM 2 (I024) | TC-01 only: a ROM for the second socket at 4000h (8 or 16 KB), instead of the diagnostic ROM. `boot1.rom` loads at start-up. |
 
+Safedata's FlexiDOS 2.2 (a second-socket ROM that sets each drive to 40 or 80 tracks, single or double sided) needs MOS 1.21: put MOS 1.21 in `boot0.rom` and FlexiDOS in `boot1.rom`.
+
 Changes to the model, the DIP switches and the diagnostic ROM are applied at the next reset ("Apply and reset"); the menu shows "Changes pending" until then.
 
 Keys
