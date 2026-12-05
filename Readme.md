@@ -45,7 +45,7 @@ The MiSTer shows one picture, so Video > Display picks it: Colour (the VDP), 80-
 Mouse
 -----
 
-A PS/2 or USB mouse on the MiSTer is a mouse on the TC-01's user port (PIO port B, 32h), as the NEOS and Contriver mice worked in joystick mode: moving it holds the up, down, left and right lines low for as long as the movement lasts (one PS/2 count per ms, at most 0.2 s ahead), the left and right buttons are bits 4 and 5. Emsoft's Mouse Art (MOUSE.COM) reads it this way. With the mouse still the port reads as with nothing plugged in.
+A PS/2 or USB mouse on the MiSTer is a mouse on the TC-01's user port (PIO port B, 32h), as the NEOS and Contriver mice worked in joystick mode: moving it holds the up, down, left and right lines low for as long as the movement lasts (one PS/2 count per ms, at most 0.2 s ahead), the left and right buttons are bits 4 and 5, each press held for at least 80 ms so a short click isn't missed. Emsoft's Mouse Art (MOUSE.COM) reads it this way. With the mouse still the port reads as with nothing plugged in.
 
 Keys
 ----

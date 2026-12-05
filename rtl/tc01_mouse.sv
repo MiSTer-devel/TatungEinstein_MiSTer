@@ -11,10 +11,15 @@
 // DRAIN_CLKS clk_sys. So a short movement gives a short press and a long one
 // a long press, and the pointer stops soon after the mouse does (the
 // accumulator is clamped to +-LIMIT counts).
+//
+// A button press is held on the port for at least BTN_MIN clk_sys, so a click
+// shorter than a program's polling loop (a KVM's click is a few ms, a finger's
+// about 100 ms) is still seen.
 
 module tc01_mouse #(
     parameter DRAIN_CLKS = 32'd21375,  // one count per ms at 21.375 MHz
-    parameter LIMIT      = 10'd200     // 200 ms of travel at most
+    parameter LIMIT      = 10'd200,    // 200 ms of travel at most
+    parameter BTN_MIN    = 32'd1710000 // 80 ms at 21.375 MHz
 ) (
     input             clk,
     input             reset,
@@ -61,8 +66,24 @@ always @(posedge clk) begin
     acc_y <= y;
 end
 
+// Buttons: pressed while the PS/2 button is down, and for BTN_MIN after it
+// went down.
+reg  [31:0] btn_t[2];
+reg   [1:0] old_btn = 0;
+wire  [1:0] btn;
+always @(posedge clk) begin
+    old_btn <= ps2_mouse[1:0];
+    for (int i = 0; i < 2; i++) begin
+        if (ps2_mouse[i] & ~old_btn[i]) btn_t[i] <= BTN_MIN;
+        else if (btn_t[i] != 0)         btn_t[i] <= btn_t[i] - 1'd1;
+        if (reset)                      btn_t[i] <= 0;
+    end
+end
+assign btn[0] = ps2_mouse[0] | (btn_t[0] != 0);
+assign btn[1] = ps2_mouse[1] | (btn_t[1] != 0);
+
 // PS/2: dx positive right, dy positive up.
-assign port = {2'b11, ~ps2_mouse[1], ~ps2_mouse[0],
+assign port = {2'b11, ~btn[1], ~btn[0],
                ~(acc_x > 0), ~(acc_x < 0), ~(acc_y < 0), ~(acc_y > 0)};
 
 endmodule
