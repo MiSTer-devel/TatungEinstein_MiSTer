@@ -1,0 +1,29 @@
+`verilator_config
+lint_off -rule WIDTH
+lint_off -rule UNUSED
+lint_off -rule CASEINCOMPLETE
+lint_off -rule PINMISSING
+lint_off -rule UNOPTFLAT
+lint_off -rule MULTIDRIVEN
+// signals the harness reads directly
+public_flat_rd -module "vdp18_cpuio" -var "ctrl_reg_q"
+public_flat_rd -module "ram" -var "mem"
+public_flat_rd -module "tatung" -var "PSG_n"
+public_flat_rd -module "tatung" -var "wr_n"
+public_flat_rd -module "tatung" -var "cpu_dout"
+public_flat_rd -module "tatung" -var "cpu_din"
+public_flat_rd -module "tatung" -var "cpu_addr"
+public_flat_rd -module "tatung" -var "iorq_n"
+public_flat_rd -module "tatung" -var "m1_n"
+public_flat_rd -module "tatung" -var "rd_n"
+public_flat_rd -module "z80ctc_ch" -var "zc_to"
+public_flat_rd -module "z80ctc_ch" -var "int_req"
+public_flat_rd -module "z80ctc_ch" -var "int_srv"
+public_flat_rd -module "z80ctc_ch" -var "tc_cnt"
+public_flat_rd -module "z80ctc_ch" -var "cnt_mode"
+public_flat_rd -module "tatung" -var "int_n"
+public_flat_rd -module "tk02" -var "ram"
+public_flat_rd -module "um6845r" -var "R12_start_addr_h"
+public_flat_rd -module "um6845r" -var "R13_start_addr_l"
+public_flat_rd -module "um6845r" -var "R1_h_displayed"
+public_flat_rd -module "um6845r" -var "R6_v_displayed"

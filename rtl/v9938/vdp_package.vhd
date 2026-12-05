@@ -116,7 +116,10 @@ PACKAGE VDP_PACKAGE IS
 
     -- LEFT-TOP POSITION OF VISIBLE AREA
     CONSTANT OFFSET_X                           : STD_LOGIC_VECTOR(  6 DOWNTO 0 ) := "0110001"; -- 49
-    SHARED VARIABLE OFFSET_Y                    : STD_LOGIC_VECTOR(  6 DOWNTO 0 ) := "0010011"; -- 19 => managed by Switched I/O Ports
+    -- Einstein: a constant 0. As a shared variable Quartus tied it to GND anyway
+    -- (critical warning 35046, its 19 ignored), which every build has run with;
+    -- the Geneve 9640 core drives the same VDP with OFFSET_Y = 0.
+    CONSTANT OFFSET_Y                           : STD_LOGIC_VECTOR(  6 DOWNTO 0 ) := "0000000";
 
     CONSTANT LED_TV_X_NTSC                      : INTEGER := -3;
     CONSTANT LED_TV_Y_NTSC                      : INTEGER := 1;
@@ -158,7 +161,7 @@ PACKAGE VDP_PACKAGE IS
     CONSTANT V_BLANKING_START_192_PAL           : INTEGER := 263;
     CONSTANT V_BLANKING_START_212_PAL           : INTEGER := 273;
 
-    SHARED VARIABLE DEBUG_ENA                   : INTEGER;
-    SHARED VARIABLE BREAK_POINT                 : STD_LOGIC_VECTOR(  7 DOWNTO 0 );
+    CONSTANT DEBUG_ENA                          : INTEGER := 0;
+    CONSTANT BREAK_POINT                        : STD_LOGIC_VECTOR(  7 DOWNTO 0 ) := X"00";
 
 END VDP_PACKAGE;

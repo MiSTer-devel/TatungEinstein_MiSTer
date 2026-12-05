@@ -8,7 +8,6 @@ set_global_assignment -name VERILOG_FILE rtl/dpram.v
 set_global_assignment -name VERILOG_FILE rtl/tatung.v
 set_global_assignment -name VERILOG_FILE rtl/x74138.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/keyboard.sv
-set_global_assignment -name VERILOG_FILE rtl/T7475.v
 set_global_assignment -name VERILOG_FILE rtl/T74148.v
 set_global_assignment -name VERILOG_FILE rtl/T74244.v
 
@@ -16,6 +15,12 @@ set_global_assignment -name VERILOG_FILE rtl/T74244.v
 #set_global_assignment -name VHDL_FILE rtl/ctc/ctc_channel.vhd
 set_global_assignment -name VERILOG_FILE rtl/ctc/z80ctc.v
 set_global_assignment -name VERILOG_FILE rtl/ctc/z80reti.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/pio/z80pio.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/serial/i8251_async.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tc01_mouse.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tk02/tk02.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/tk02/tk02_auto.sv
+set_global_assignment -name VERILOG_FILE rtl/tk02/um6845r.v
 
 set_global_assignment -name VHDL_FILE "rtl/vdp18/vdp18_pack-p.vhd"
 set_global_assignment -name VHDL_FILE rtl/vdp18/vdp18_pattern.vhd
@@ -30,6 +35,7 @@ set_global_assignment -name VHDL_FILE rtl/vdp18/vdp18_addr_mux.vhd
 set_global_assignment -name VHDL_FILE rtl/vdp18/vdp18_core.vhd
 
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/fdc/wd1793.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/einstein_fdc.sv
 
 set_global_assignment -name VERILOG_FILE rtl/ADC0844.v
 

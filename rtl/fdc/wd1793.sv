@@ -91,6 +91,9 @@ reg   [1:0] wd_size_code;
 
 wire  [7:0] buff_dout;
 reg   [1:0] sd_block = 0;
+reg         buff_wr;    // RWMODE only; buff_wr and spt_addr are declared outside
+reg   [7:0] spt_addr;   // the generate blocks so the code outside them can name
+                        // them (Verilator)
 reg         format;
 generate
 	if(RWMODE) begin
@@ -108,7 +111,6 @@ generate
 			.wren_b(wre & buff_wr & (addr == A_DATA) & ~scan_active),
 			.q_b(buff_dout)
 		);
-		reg buff_wr;
 	end else begin
 		assign buff_dout   = 0;
 		assign sd_buff_din = 0;
@@ -214,6 +216,7 @@ reg	[1:0]	s_drq_busy;
 wire			s_drq  = s_drq_busy[1];
 wire			s_busy = s_drq_busy[0];
 reg         s_intrq;
+reg         motor_on = 0, motor_spin_up_done = 0;  // WD1770 motor, below
 
 reg   [7:0] wdreg_track;
 reg   [7:0] wdreg_sector;
@@ -224,13 +227,21 @@ reg   [7:0] wdreg_data;
 
 // wd1770
 // cmd_mode 0 : type I command
+// bit 7 is the WD1770's Motor On, not Ready (the 1770 has no READY pin): the
+// Einstein DOS re-homes the head when it finds the motor stopped, e.g. after
+// the reset port (00h) has reset the controller. With no disk it reads 0, as
+// before: a real drive gives no index pulses then, and the MOS shows its
+// "Insert disc" banner instead of trying to boot.
 wire  [7:0] wdreg_status = {
-	ready,
+	motor_on & ready,
 	s_readonly & s_wpe,
 	cmd_mode == 0 ? motor_spin_up_done : 1'b0,
 	s_seekerr,
 	s_crcerr,
-	cmd_mode == 0 ? (EDSK ? edsk_track == 0 : disk_track == 0) : s_lostdata,
+	// TR00 is the head position. It was the track of the last sector looked up
+	// in an EDSK image, so after a disk had been read a Restore reported "not
+	// on track 0" (diagnostic ROM FDC test after a reset).
+	cmd_mode == 0 ? disk_track == 0 : s_lostdata,
 	cmd_mode == 0 ? s_index : s_drq,
 	s_busy
 };
@@ -269,19 +280,14 @@ always @(posedge clk_sys) begin
 	end
 end
 
-reg reset_spin;
-reg [23:0] spin_cnt = 0;
-reg motor_spin_up_done;
-always @(posedge s_index) begin
-  if (reset_spin) begin
-    spin_cnt <= 24'd0;
-    motor_spin_up_done <= 1'b0;
-  end
-  spin_cnt <= spin_cnt + 24'd1;
-  if (spin_cnt > 6) motor_spin_up_done <= 1'b1;
-end
-  
-  
+// EDSK: the sector list entry after the last sector read or written. The next
+// read starts searching there, as the next sector to pass the head would, so
+// a track with several sectors of one ID (copy protection: Hyperball, Jump
+// Mania) gives a different one each time, as on a real drive.
+reg [10:0] edsk_rot = 0;
+
+reg reset_spin;          // set by the command logic; the motor logic below has its own
+
 always @(posedge clk_sys) begin
 	integer cnt;
 	if(ce) begin
@@ -295,6 +301,36 @@ end
 
 wire        rde = rd & io_en;
 wire        wre = wr & io_en;
+
+// WD1770 motor control: any command turns the motor on; it goes off after 10
+// index pulses with no command executing, and on reset. Spin-up (type I
+// status bit 5) is reported done as soon as the motor is on: the real chip
+// holds the command for 6 revolutions first, and the MOS checks the bit
+// once a Restore has finished, which here is sooner than that.
+reg  [3:0] idle_revs = 0;
+always @(posedge clk_sys) begin
+	reg old_index, old_cmd;
+	old_index <= s_index;
+	old_cmd   <= wre & (addr == A_COMMAND);
+	if (reset) begin
+		motor_on <= 0;
+		motor_spin_up_done <= 0;
+		idle_revs <= 0;
+	end
+	else if (~old_cmd & wre & (addr == A_COMMAND)) begin
+		motor_on <= 1;
+		motor_spin_up_done <= 1;
+		idle_revs <= 0;
+	end
+	else if (~old_index & s_index) begin
+		if (s_busy) idle_revs <= 0;
+		else if (idle_revs == 4'd9) begin
+			motor_on <= 0;
+			motor_spin_up_done <= 0;
+		end
+		else idle_revs <= idle_revs + 4'd1;
+	end
+end
 always @(posedge clk_sys) begin
 	reg old_wr, old_rd;
 
@@ -320,6 +356,7 @@ always @(posedge clk_sys) begin
 		if(old_mounted && ~img_mounted) begin
 			if(EDSK) begin
 				scan_active<= 1;
+				edsk_rot   <= 0;
 				scan_addr  <= 0;
 				scan_state <= 0;
 				scan_wr    <= 0;
@@ -445,9 +482,10 @@ always @(posedge clk_sys) begin
 			STATE_SEARCH_1:
 				begin
 					if(rw_type & (edsk_track == disk_track) &
-									 (!DS | (edsk_side == side)) &
+									 (!DS | !edsk_ds | (edsk_side == side)) &
 									 (format | (edsk_sector == wdreg_sector))) begin
 						state <= STATE_WAIT_READ;
+						edsk_rot <= edsk_next;
 					end
 					else
 					if(~rw_type & (edsk_track == disk_track) &
@@ -711,8 +749,8 @@ always @(posedge clk_sys) begin
 									rw_type     <= 1;
 									write_data  <= 0;
 									read_data   <= 0;
-									edsk_start  <= 0;
-									edsk_addr   <= 0;
+									edsk_start  <= edsk_rot;
+									edsk_addr   <= edsk_rot;
 									state       <= STATE_SEARCH;
 									s_wpe       <= din[5];
 
@@ -797,6 +835,7 @@ reg [10:0] edsk_size = 0;
 wire[10:0] edsk_next = ((edsk_addr + 1'd1) >= edsk_size) ? 11'd0 : edsk_addr + 1'd1;
 
 reg  [7:0] spt_size = 0;
+reg        edsk_ds = 0;            // the image has two sides
 
 generate
 	if(EDSK) begin
@@ -804,7 +843,6 @@ generate
 		reg [53:0] edsk[1992];
 		reg  [7:0] spt[166];
 
-		reg  [7:0] spt_addr;
 		always @(posedge clk_sys) begin
 			{edsk_track,edsk_side,edsk_trackf,edsk_sidef,edsk_sector,edsk_sizecode,edsk_offset} <= edsk[edsk_addr];
 			edsk_spt <= spt[spt_addr];
@@ -839,6 +877,7 @@ generate
 			if(scan_active & ~old_active) begin
 				edsk_size <=0;
 				spt_size  <=0;
+				edsk_ds   <=0;
 				track_pos <=0;
 				var_size  <=1;
 			end
@@ -848,7 +887,7 @@ generate
 				if((scan_addr[19:0] < 16) & (sig_pos[7:0] != scan_data)) var_size <= 0;
 				if(var_size) begin
 					if( scan_addr == 48) spt_size <= scan_data; else
-					if((scan_addr == 49) & (scan_data == 2)) spt_size <= spt_size << 1; else
+					if((scan_addr == 49) & (scan_data == 2)) begin spt_size <= spt_size << 1; edsk_ds <= 1; end else
 					if( scan_addr == 52) begin
 						track_size <= {scan_data, 8'd0};
 						track_pos  <= 0;
