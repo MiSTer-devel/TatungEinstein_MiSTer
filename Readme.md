@@ -27,7 +27,7 @@ Menu
 | Input | Joystick, Swap Alt/Win keys | |
 | Advanced | Diagnostic ROM | TC-01 only. |
 | Advanced | Load ROM 2 (I024) | TC-01 only: a ROM for the second socket at 4000h (8 or 16 KB), instead of the diagnostic ROM. `boot1.rom` loads at start-up. |
-| Advanced | Load 80-col ROM | TC-01 only: the TK02's 8 KB character ROM (MAME `tk02-v100.bin`). `boot2.rom` loads at start-up. |
+| Advanced | Load 80-col ROM | TC-01 only: the TK02's 8 KB character ROM (MAME `tk02-v100.bin`). Remembered between core loads; `boot2.rom` loads at start-up. |
 
 Safedata's FlexiDOS 2.2 (a second-socket ROM that sets each drive to 40 or 80 tracks, single or double sided) needs MOS 1.21: put MOS 1.21 in `boot0.rom` and FlexiDOS in `boot1.rom`.
 
@@ -45,7 +45,7 @@ The MiSTer shows one picture, so Video > Display picks it: Colour (the VDP), 80-
 Mouse
 -----
 
-A PS/2 or USB mouse on the MiSTer is a mouse on the TC-01's user port (PIO port B, 32h), as the NEOS and Contriver mice worked in joystick mode: moving it holds the up, down, left and right lines low for as long as the movement lasts (one PS/2 count per ms, at most 0.2 s ahead), the left and right buttons are bits 4 and 5, each press held for at least 80 ms so a short click isn't missed. Emsoft's Mouse Art (MOUSE.COM) reads it this way. With the mouse still the port reads as with nothing plugged in.
+A PS/2 or USB mouse on the MiSTer is a mouse on the TC-01's user port (PIO port B, 32h), as the NEOS and Contriver mice worked in joystick mode: moving it holds the up, down, left and right lines low for as long as the movement lasts (one PS/2 count per 1.5 ms, at most 0.3 s ahead), the left and right buttons are bits 4 and 5, each press held for at least 80 ms so a short click isn't missed. Emsoft's Mouse Art (MOUSE.COM) reads it this way. With the mouse still the port reads as with nothing plugged in.
 
 Keys
 ----

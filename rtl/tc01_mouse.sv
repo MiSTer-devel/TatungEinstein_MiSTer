@@ -17,8 +17,8 @@
 // about 100 ms) is still seen.
 
 module tc01_mouse #(
-    parameter DRAIN_CLKS = 32'd21375,  // one count per ms at 21.375 MHz
-    parameter LIMIT      = 10'd200,    // 200 ms of travel at most
+    parameter DRAIN_CLKS = 32'd32063,  // one count per 1.5 ms at 21.375 MHz
+    parameter LIMIT      = 10'd200,    // 300 ms of travel at most
     parameter BTN_MIN    = 32'd1710000 // 80 ms at 21.375 MHz
 ) (
     input             clk,

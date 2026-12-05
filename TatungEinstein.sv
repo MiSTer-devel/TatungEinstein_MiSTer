@@ -104,7 +104,7 @@ localparam CONF_STR = {
 
 	"P5O[6],Diagnostic ROM,Off,On;",
 	"P5F1,ROMBIN,Load ROM 2 (I024);",
-	"P5F2,ROMBIN,Load 80-col ROM;",
+	"P5FC2,ROMBIN,Load 80-col ROM;",
 
 	"J,Fire;",
 	"V,v",`BUILD_DATE
