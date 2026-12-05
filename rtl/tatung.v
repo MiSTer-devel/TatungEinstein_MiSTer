@@ -397,10 +397,13 @@ wire v9938_vram_oe_n;
 
 wire [16:0] vram_addr = m256 ? v9938_vram_addr : { 3'd0, vdp18_vram_addr[13:0] };
 wire [7:0] vram_din = m256 ? v9938_vram_din : vdp18_vram_din;
-wire [7:0] vram_main_dout, vram_exp_dout;
+wire [7:0] vram_lo_dout, vram_hi_dout, vram_exp_dout;
 wire v9938_vram_exp;              // V9938 expansion RAM access (R#45 MXC/MXS/MXD)
 wire vram_exp = m256 & v9938_vram_exp;
-wire [7:0] vram_dout = vram_exp ? vram_exp_dout : vram_main_dout;
+// The V9938 reads its 128 KB as two 64 KB banks side by side (address bit
+// 16 picks the bank): it takes the byte it addressed and, in G6 and G7, the
+// other bank's byte at the same address as the second of a pair.
+wire [15:0] v9938_vram_dbi = vram_exp ? {2{vram_exp_dout}} : {vram_hi_dout, vram_lo_dout};
 wire vram_we = m256 ? v9938_vram_we_n : ~vdp18_vram_we;
 
 wire [7:0] vdp18_vga_red;
@@ -436,13 +439,22 @@ reg [1:0] pxcnt;
 always @(posedge clk_sys) pxcnt <= pxcnt + 1'd1;
 assign ce_pix = m256 ? v9938_dhclk : (pxcnt == 2'd3);
 
-// 16k only for TC01, 128k for TSC256
-ram #(.ADDRWIDTH(17), .DATAWIDTH(8)) vram(
+// 16k only for TC01 (bank 0), 128k for TSC256: banks 0 and 1, address bit 16
+ram #(.ADDRWIDTH(16), .DATAWIDTH(8)) vram_lo(
   .clk(clk_sys),
-  .addr(vram_addr),
+  .addr(vram_addr[15:0]),
   .din(vram_din),
-  .q(vram_main_dout),
-  .wr_n(vram_we | vram_exp),
+  .q(vram_lo_dout),
+  .wr_n(vram_we | vram_exp | vram_addr[16]),
+  .ce_n(1'b0)
+);
+
+ram #(.ADDRWIDTH(16), .DATAWIDTH(8)) vram_hi(
+  .clk(clk_sys),
+  .addr(vram_addr[15:0]),
+  .din(vram_din),
+  .q(vram_hi_dout),
+  .wr_n(vram_we | vram_exp | ~vram_addr[16]),
   .ce_n(1'b0)
 );
 
@@ -492,7 +504,7 @@ vdp18_core vdp18(
   .vram_we_o(vdp18_vram_we),
   .vram_a_o(vdp18_vram_addr),
   .vram_d_o(vdp18_vram_din),
-  .vram_d_i(vram_dout),
+  .vram_d_i(vram_lo_dout),
 
   .border_i(vdp18_border),
   .col_o(),
@@ -545,7 +557,7 @@ VDP vdp9938(
   .PRAMWE_N(v9938_vram_we_n),
   .PRAMADR(v9938_vram_addr),
   .PRAMEXP(v9938_vram_exp),
-  .PRAMDBI(~v9938_vram_oe_n ? vram_dout : 8'd0),
+  .PRAMDBI(~v9938_vram_oe_n ? v9938_vram_dbi : 16'd0),
   .PRAMDBO(v9938_vram_din),
 
   .VDPSPEEDMODE(1'b0),

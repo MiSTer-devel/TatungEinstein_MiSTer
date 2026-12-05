@@ -305,7 +305,7 @@ static void write_wav(const std::string& p, int rate) {
 
 // ---------------------------------------------------------------- text screen
 // TC-01: the TMS9129's name table in text mode (40 x 24, R#2 x 400h).
-#define VRAM(a) top->rootp->einstein_sim__DOT__tatung__DOT__vram__DOT__mem[(a)]
+#define VRAM(a) top->rootp->einstein_sim__DOT__tatung__DOT__vram_lo__DOT__mem[(a)]
 static void print_text(int f) {
   if (m256) { printf("frame %d: (text dump: TC-01 only)\n", f); return; }
   auto& reg = top->rootp->einstein_sim__DOT__tatung__DOT__vdp18__DOT__cpu_io_b__DOT__ctrl_reg_q;

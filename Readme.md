@@ -90,6 +90,7 @@ The sound and picture faults reported on the forum and in issues #3, #5 and #7 c
 - The CTC: writes on the right clock edge, a ZC/TO pulse on every count, RETI ends the service, and the interrupt line is a level (Lazy Jones's music).
 - The serial port (8251) is connected to the MiSTer UART, its baud rate set by CTC channels 0 and 1 as on the board.
 - The TC-01's PIO (printer and user port) answers as the chip does; nothing is attached to it.
+- The 256's video RAM is two 64 KB banks read side by side, as the V9938 code expects: G6 and G7 (512 x 212 16 colours, 256 x 212 256 colours) showed only every other byte, so lines came out dotted and text boxes striped (EBASIC's GRAPH and COLOUR demos).
 - The 256's joystick ports (30h, 32h) and pseudo ADC (38h), and its 192 KB of video RAM (the V9938's expansion RAM), with the R#14 fix from the Geneve 9640 core's V9938.
 - Two keyboard layouts; Esc is ESC (it was SPACE), and Insert, Delete and F10 are mapped.
 - Load ROM 2 for the second ROM socket.
